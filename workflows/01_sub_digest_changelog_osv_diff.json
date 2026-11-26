@@ -88,7 +88,9 @@
         "postgres": {
           "name": "Postgres"
         }
-      }
+      },
+      "notes": "Reads or updates parameterized workflow state in the isolated Postgres schema.",
+      "notesInFlow": true
     },
     {
       "id": "8cd87e11-62aa-403d-ad3c-b5d98fa058d6",
@@ -109,7 +111,9 @@
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 1000,
-      "onError": "continueRegularOutput"
+      "onError": "continueRegularOutput",
+      "notes": "Calls the external endpoint with explicit timeouts and error handling.",
+      "notesInFlow": true
     },
     {
       "id": "8944918b-8fe1-4b68-be7c-6d7c3c9dca18",
@@ -185,7 +189,8 @@
         "language": "javaScript",
         "jsCode": "const req = $(\"When Diff Requested\").first().json;\nconst manifest = $(\"Fetch Remote Registry Manifest\").first().json || {};\nconst release = $(\"Fetch Release Notes\").first().json || {};\nconst osv = $(\"Query Live OSV.dev CVEs\").first().json || {};\nfunction parseSemver(tag) {\n  const cleaned = String(tag || \"\").trim().replace(/^v/i, \"\").split(\"-\")[0];\n  const parts = cleaned.split(\".\").map((n) => parseInt(n, 10));\n  if (parts.length < 2 || parts.some((n) => Number.isNaN(n))) return null;\n  return { major: parts[0] || 0, minor: parts[1] || 0, patch: parts[2] || 0 };\n}\nconst curV = parseSemver(req.current_tag);\nconst tgtV = parseSemver(req.target_tag);\nlet semverBump = \"unknown\";\nif (curV && tgtV) {\n  if (tgtV.major > curV.major) semverBump = \"major\";\n  else if (tgtV.major === curV.major && tgtV.minor > curV.minor) semverBump = \"minor\";\n  else if (tgtV.major === curV.major && tgtV.minor === curV.minor && tgtV.patch > curV.patch) semverBump = \"patch\";\n  else semverBump = \"none\";\n}\nconst targetDigest = manifest.digest || (Array.isArray(manifest.images) && manifest.images[0] ? manifest.images[0].digest : \"\") || req.current_digest;\nconst digestChanged = Boolean(targetDigest && targetDigest !== req.current_digest);\nconst releaseText = [release.name || \"\", release.body || \"\"].join(\"\\n\").trim();\nconst breakingRegex = /\\b(BREAKING CHANGE|BREAKING|MIGRATION REQUIRED|MIGRATION|INCOMPATIBLE|DROP TABLE)\\b/gi;\nconst rawMatches = releaseText.match(breakingRegex) || [];\nconst breakingMatches = Array.from(new Set(rawMatches.map((m) => m.toUpperCase())));\nconst breakingDetected = breakingMatches.length > 0;\nconst vulns = Array.isArray(osv.vulns) ? osv.vulns : [];\nconst cveSet = new Set();\nfor (const v of vulns) {\n  const aliases = Array.isArray(v.aliases) ? v.aliases : [];\n  const cveAlias = aliases.find((a) => String(a).startsWith(\"CVE-\"));\n  if (cveAlias) cveSet.add(String(cveAlias));\n  else if (v.id) cveSet.add(String(v.id));\n}\nconst cveIds = Array.from(cveSet);\nconst cveCount = vulns.length;\nlet riskTier = \"SAFE_PATCH\";\nif (!digestChanged && semverBump === \"none\") {\n  riskTier = \"UP_TO_DATE\";\n} else if (semverBump === \"major\" || breakingDetected || cveCount > 0) {\n  riskTier = \"BREAKING_OR_CVE\";\n} else if (semverBump === \"minor\") {\n  riskTier = \"MINOR_REVIEW\";\n} else {\n  riskTier = \"SAFE_PATCH\";\n}\nreturn [{\n  json: {\n    deployment_id: Number(req.deployment_id),\n    service_name: req.service_name,\n    current_digest: req.current_digest,\n    target_digest: targetDigest,\n    digest_changed: digestChanged,\n    semver_bump: semverBump,\n    breaking_detected: breakingDetected,\n    breaking_matches: breakingMatches,\n    cve_count: cveCount,\n    cve_ids: cveIds,\n    cve_ids_json: JSON.stringify(cveIds),\n    risk_tier: riskTier,\n    release_notes_excerpt: releaseText.slice(0, 600),\n    osv_queried: true\n  }\n}];"
       },
-      "notes": "Multi-source deterministic aggregator joining Trigger + Registry Manifest + Release Notes + live OSV.dev response (SKIP_OLLAMA)."
+      "notes": "Flags major bumps, breaking keywords, and high CVEs for human approval.",
+      "notesInFlow": true
     },
     {
       "id": "0eaa8ca3-4e5b-445a-935e-cb9abfe5dc3c",
@@ -207,7 +212,9 @@
         "postgres": {
           "name": "Postgres"
         }
-      }
+      },
+      "notes": "Reads or updates parameterized workflow state in the isolated Postgres schema.",
+      "notesInFlow": true
     },
     {
       "id": "d2046576-9a1e-464d-af27-afc51608e1fd",
@@ -309,6 +316,38 @@
             }
           ]
         }
+      }
+    },
+    {
+      "id": "3401ef03-7388-4bc1-a297-d7bc2d8aacea",
+      "name": "Section 1: Registry & Release Fetch",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -208
+      ],
+      "parameters": {
+        "content": "### 1. Registry & Release Fetch\nPulls candidate OCI digest, release notes, and OSV vulnerability records.",
+        "width": 736,
+        "height": 144,
+        "color": 5
+      }
+    },
+    {
+      "id": "29cacf52-63a3-4bd0-bef1-3c3de6ccb067",
+      "name": "Section 2: Risk Classification",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        768,
+        -208
+      ],
+      "parameters": {
+        "content": "### 2. Risk Classification\nScores semver jump, breaking-change keywords, and CVE severity into tiers.",
+        "width": 736,
+        "height": 144,
+        "color": 3
       }
     }
   ],

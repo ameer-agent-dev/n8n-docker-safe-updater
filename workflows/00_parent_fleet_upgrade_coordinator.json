@@ -101,7 +101,9 @@
           ],
           "combinator": "and"
         }
-      }
+      },
+      "notes": "Rejects malformed payloads early with HTTP 400 before touching storage.",
+      "notesInFlow": true
     },
     {
       "id": "99825a56-fc69-437b-accc-426bad70d877",
@@ -125,7 +127,9 @@
         }
       },
       "alwaysOutputData": true,
-      "onError": "continueErrorOutput"
+      "onError": "continueErrorOutput",
+      "notes": "Reads or updates parameterized workflow state in the isolated Postgres schema.",
+      "notesInFlow": true
     },
     {
       "id": "ec74faa4-1b05-4916-ad42-789c1768dd45",
@@ -155,7 +159,9 @@
           ],
           "combinator": "and"
         }
-      }
+      },
+      "notes": "Branches execution based on the validated guardrail condition.",
+      "notesInFlow": true
     },
     {
       "id": "78427083-d9b0-4887-9009-01f2e30cbfd3",
@@ -179,7 +185,9 @@
         }
       },
       "alwaysOutputData": true,
-      "onError": "continueErrorOutput"
+      "onError": "continueErrorOutput",
+      "notes": "Uses ON CONFLICT deduplication so retried deliveries stay strictly idempotent.",
+      "notesInFlow": true
     },
     {
       "id": "66402128-54af-4fbb-9812-a6053f7ae442",
@@ -209,7 +217,9 @@
           ],
           "combinator": "and"
         }
-      }
+      },
+      "notes": "Branches execution based on the validated guardrail condition.",
+      "notesInFlow": true
     },
     {
       "id": "55f411a7-8916-4032-bfb5-cfe5b2bc6f31",
@@ -424,7 +434,9 @@
           "fallbackOutput": "extra",
           "renameFallbackOutput": "HITL_REQUIRED"
         }
-      }
+      },
+      "notes": "Routes high-risk items to human review while low-risk items proceed quietly.",
+      "notesInFlow": true
     },
     {
       "id": "4b4a9cf1-6ecf-4c27-8959-21100cd10ed6",
@@ -604,7 +616,9 @@
         "postgres": {
           "name": "Postgres"
         }
-      }
+      },
+      "notes": "Reads or updates parameterized workflow state in the isolated Postgres schema.",
+      "notesInFlow": true
     },
     {
       "id": "c496feb6-7489-474e-9c68-9877256f4e58",
@@ -644,7 +658,9 @@
         "postgres": {
           "name": "Postgres"
         }
-      }
+      },
+      "notes": "Reads or updates parameterized workflow state in the isolated Postgres schema.",
+      "notesInFlow": true
     },
     {
       "id": "0e2e895c-c964-46e9-9f0b-b2c96e70ff51",
@@ -669,7 +685,9 @@
       "retryOnFail": true,
       "maxTries": 2,
       "waitBetweenTries": 500,
-      "onError": "continueRegularOutput"
+      "onError": "continueRegularOutput",
+      "notes": "Dispatches structured alert JSON to the configured webhook notification channel.",
+      "notesInFlow": true
     },
     {
       "id": "2f815006-efa7-4a55-ac6a-2b7038f4396c",
@@ -704,7 +722,9 @@
         "responseMode": "onReceived",
         "responseCode": 200
       },
-      "webhookId": "7298d4bd-c1d8-4988-b53c-c1705c4c9803"
+      "webhookId": "7298d4bd-c1d8-4988-b53c-c1705c4c9803",
+      "notes": "Pauses execution until an operator submits an explicit approve or reject decision.",
+      "notesInFlow": true
     },
     {
       "id": "0d183c9f-46e4-43cd-8563-3c73b2f75de7",
@@ -756,7 +776,9 @@
         "postgres": {
           "name": "Postgres"
         }
-      }
+      },
+      "notes": "Reads or updates parameterized workflow state in the isolated Postgres schema.",
+      "notesInFlow": true
     },
     {
       "id": "e926e08c-e881-421d-baee-09676a7dba8f",
@@ -917,7 +939,9 @@
         "postgres": {
           "name": "Postgres"
         }
-      }
+      },
+      "notes": "Reads or updates parameterized workflow state in the isolated Postgres schema.",
+      "notesInFlow": true
     },
     {
       "id": "22fd7a14-4835-4196-90cd-848eb4a79a9f",
@@ -942,7 +966,9 @@
       "retryOnFail": true,
       "maxTries": 2,
       "waitBetweenTries": 500,
-      "onError": "continueRegularOutput"
+      "onError": "continueRegularOutput",
+      "notes": "Dispatches structured alert JSON to the configured webhook notification channel.",
+      "notesInFlow": true
     },
     {
       "id": "ac1fc856-4344-404a-b9b5-bd7201af83cf",
@@ -966,7 +992,9 @@
         }
       },
       "executeOnce": true,
-      "alwaysOutputData": true
+      "alwaysOutputData": true,
+      "notes": "Reads or updates parameterized workflow state in the isolated Postgres schema.",
+      "notesInFlow": true
     },
     {
       "id": "94154647-1dbb-4c47-befd-fd3b405ecadd",
@@ -1137,7 +1165,9 @@
           ],
           "combinator": "and"
         }
-      }
+      },
+      "notes": "Rejects malformed payloads early with HTTP 400 before touching storage.",
+      "notesInFlow": true
     },
     {
       "id": "111b603d-864b-47ac-bc71-95060627e425",
@@ -1161,7 +1191,9 @@
         }
       },
       "alwaysOutputData": true,
-      "onError": "continueErrorOutput"
+      "onError": "continueErrorOutput",
+      "notes": "Reads or updates parameterized workflow state in the isolated Postgres schema.",
+      "notesInFlow": true
     },
     {
       "id": "826f3459-1866-43d0-b398-e2d49a1c95e8",
@@ -1226,7 +1258,9 @@
           "fallbackOutput": "extra",
           "renameFallbackOutput": "Conflict"
         }
-      }
+      },
+      "notes": "Branches execution based on the validated guardrail condition.",
+      "notesInFlow": true
     },
     {
       "id": "b5863bb3-26a0-4f72-b229-2488a5ae769a",
@@ -1251,7 +1285,9 @@
       "retryOnFail": true,
       "maxTries": 2,
       "waitBetweenTries": 500,
-      "onError": "continueErrorOutput"
+      "onError": "continueErrorOutput",
+      "notes": "Resumes the paused Wait node using the internal n8n URL.",
+      "notesInFlow": true
     },
     {
       "id": "d7318449-ec28-4c42-ad5e-303e31de5071",
@@ -1378,7 +1414,9 @@
         "postgres": {
           "name": "Postgres"
         }
-      }
+      },
+      "notes": "Reads or updates parameterized workflow state in the isolated Postgres schema.",
+      "notesInFlow": true
     },
     {
       "id": "fe4d47f7-6e26-4c38-980d-f458fd1243c1",
@@ -1400,7 +1438,9 @@
         "postgres": {
           "name": "Postgres"
         }
-      }
+      },
+      "notes": "Uses ON CONFLICT deduplication so retried deliveries stay strictly idempotent.",
+      "notesInFlow": true
     },
     {
       "id": "2b353130-e817-4051-9b79-fc0966800ffb",
@@ -1579,7 +1619,9 @@
           ],
           "combinator": "and"
         }
-      }
+      },
+      "notes": "Branches execution based on the validated guardrail condition.",
+      "notesInFlow": true
     },
     {
       "id": "fdd40587-6b0b-4340-a470-6aa32b49b50b",
@@ -1743,7 +1785,73 @@
       "retryOnFail": true,
       "maxTries": 2,
       "waitBetweenTries": 500,
-      "onError": "continueRegularOutput"
+      "onError": "continueRegularOutput",
+      "notes": "Dispatches structured alert JSON to the configured webhook notification channel.",
+      "notesInFlow": true
+    },
+    {
+      "id": "35f1d480-94d5-4ec4-a7b6-b3927d46f6df",
+      "name": "Section 1: Intake & Fleet Order",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -208
+      ],
+      "parameters": {
+        "content": "### 1. Intake & Fleet Order\nLoads services in dependency order and reserves an idempotent deployment slot.",
+        "width": 976,
+        "height": 144,
+        "color": 5
+      }
+    },
+    {
+      "id": "1e5e623f-1e32-4aec-ac3d-b44c28a56f2e",
+      "name": "Section 2: Risk Screening",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1008,
+        -208
+      ],
+      "parameters": {
+        "content": "### 2. Risk Screening\nScreens digests, release notes, and OSV CVEs before pulling any image.",
+        "width": 976,
+        "height": 144,
+        "color": 4
+      }
+    },
+    {
+      "id": "dc1efa65-75b9-467f-bb7d-22f57698171e",
+      "name": "Section 3: Human Approval Gate",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2016,
+        -208
+      ],
+      "parameters": {
+        "content": "### 3. Human Approval Gate\nPauses major bumps or breaking changes until an operator clicks approve.",
+        "width": 976,
+        "height": 144,
+        "color": 3
+      }
+    },
+    {
+      "id": "0d3a2771-14fb-468b-95f6-6a3cc378e56d",
+      "name": "Section 4: Deploy & Error Guard",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        3024,
+        -208
+      ],
+      "parameters": {
+        "content": "### 4. Deploy & Error Guard\nDispatches verified rollouts and captures unhandled failures via error workflow.",
+        "width": 976,
+        "height": 144,
+        "color": 7
+      }
     }
   ],
   "connections": {

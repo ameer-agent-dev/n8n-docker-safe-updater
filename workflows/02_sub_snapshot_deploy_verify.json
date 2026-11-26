@@ -87,7 +87,9 @@
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 500,
-      "onError": "continueErrorOutput"
+      "onError": "continueErrorOutput",
+      "notes": "Captures a pre-deploy image and volume snapshot before touching production.",
+      "notesInFlow": true
     },
     {
       "id": "0d4ffc20-b1d5-4f65-988d-0bacbc50dec2",
@@ -109,7 +111,9 @@
         "postgres": {
           "name": "Postgres"
         }
-      }
+      },
+      "notes": "Reads or updates parameterized workflow state in the isolated Postgres schema.",
+      "notesInFlow": true
     },
     {
       "id": "53cf4f0b-4034-4daf-95b8-94989e743e43",
@@ -134,7 +138,9 @@
       "retryOnFail": true,
       "maxTries": 2,
       "waitBetweenTries": 500,
-      "onError": "continueErrorOutput"
+      "onError": "continueErrorOutput",
+      "notes": "Calls the external endpoint with explicit timeouts and error handling.",
+      "notesInFlow": true
     },
     {
       "id": "0d24348d-5b06-4514-af19-e0e9b47fbbbd",
@@ -156,7 +162,9 @@
         "postgres": {
           "name": "Postgres"
         }
-      }
+      },
+      "notes": "Reads or updates parameterized workflow state in the isolated Postgres schema.",
+      "notesInFlow": true
     },
     {
       "id": "edff163b-67d2-44b7-b7e6-4582824a08b7",
@@ -179,7 +187,9 @@
             }
           }
         }
-      }
+      },
+      "notes": "Probes the updated service endpoint to catch crash loops immediately.",
+      "notesInFlow": true
     },
     {
       "id": "4b7b9662-f0ca-4077-b48a-8a49ecbb7647",
@@ -231,7 +241,9 @@
         "postgres": {
           "name": "Postgres"
         }
-      }
+      },
+      "notes": "Reads or updates parameterized workflow state in the isolated Postgres schema.",
+      "notesInFlow": true
     },
     {
       "id": "bfa155a7-0b7f-4cf7-9cdd-aaa273586082",
@@ -362,7 +374,9 @@
         "amount": 2,
         "unit": "seconds"
       },
-      "webhookId": "2f103360-7635-4f8c-a304-78b4f0f92350"
+      "webhookId": "2f103360-7635-4f8c-a304-78b4f0f92350",
+      "notes": "Pauses execution until an operator submits an explicit approve or reject decision.",
+      "notesInFlow": true
     },
     {
       "id": "76742b21-db55-4f61-b532-bb6de9fe0e83",
@@ -479,7 +493,9 @@
         "postgres": {
           "name": "Postgres"
         }
-      }
+      },
+      "notes": "Reads or updates parameterized workflow state in the isolated Postgres schema.",
+      "notesInFlow": true
     },
     {
       "id": "f5eca77d-288a-4077-9229-3c8839ea5dfe",
@@ -710,6 +726,54 @@
             }
           ]
         }
+      }
+    },
+    {
+      "id": "d4ca72fc-03aa-4332-bfe7-d7016857bb2e",
+      "name": "Section 1: Pre-Deploy Snapshot",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -80
+      ],
+      "parameters": {
+        "content": "### 1. Pre-Deploy Snapshot\nPins the running digest and records a volume checksum before upgrading.",
+        "width": 976,
+        "height": 144,
+        "color": 5
+      }
+    },
+    {
+      "id": "00a68b98-3777-4de4-bc63-e184d4d59a45",
+      "name": "Section 2: Deploy & Health Probe",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1008,
+        -80
+      ],
+      "parameters": {
+        "content": "### 2. Deploy & Health Probe\nApplies the pinned digest and runs post-deploy health checks.",
+        "width": 976,
+        "height": 144,
+        "color": 4
+      }
+    },
+    {
+      "id": "00851c20-c746-4bff-97e3-3246530d312b",
+      "name": "Section 3: Auto-Rollback Trigger",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2016,
+        -80
+      ],
+      "parameters": {
+        "content": "### 3. Auto-Rollback Trigger\nHands unhealthy or crash-looping services straight to the rollback handler.",
+        "width": 976,
+        "height": 144,
+        "color": 7
       }
     }
   ],

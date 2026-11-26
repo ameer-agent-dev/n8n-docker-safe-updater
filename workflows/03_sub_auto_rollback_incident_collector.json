@@ -126,7 +126,9 @@
         "postgres": {
           "name": "Postgres"
         }
-      }
+      },
+      "notes": "Reads or updates parameterized workflow state in the isolated Postgres schema.",
+      "notesInFlow": true
     },
     {
       "id": "01527509-64f6-4cb5-9946-6cb784545387",
@@ -148,7 +150,9 @@
         "postgres": {
           "name": "Postgres"
         }
-      }
+      },
+      "notes": "Marks the deployment or snapshot rolled back for full audit history.",
+      "notesInFlow": true
     },
     {
       "id": "e0e7b73e-5ac3-484f-9150-49f040e89f2c",
@@ -195,7 +199,9 @@
         "postgres": {
           "name": "Postgres"
         }
-      }
+      },
+      "notes": "Reads or updates parameterized workflow state in the isolated Postgres schema.",
+      "notesInFlow": true
     },
     {
       "id": "a403d5a9-ae01-4d7c-b3b4-7b7aa7c607ba",
@@ -308,7 +314,9 @@
         0,
         224
       ],
-      "parameters": {}
+      "parameters": {},
+      "notes": "Catches unhandled workflow crashes so failures are logged and alerted without silent drops.",
+      "notesInFlow": true
     },
     {
       "id": "c7a1aef3-fbad-470a-9f3c-6e024dce6de8",
@@ -331,7 +339,9 @@
           "name": "Postgres"
         }
       },
-      "onError": "continueRegularOutput"
+      "onError": "continueRegularOutput",
+      "notes": "Persists failure telemetry in Postgres so operators can audit and replay.",
+      "notesInFlow": true
     },
     {
       "id": "22135e7a-0f54-49f5-af03-ddd4d8606a2d",
@@ -357,6 +367,38 @@
       "maxTries": 2,
       "waitBetweenTries": 500,
       "onError": "continueRegularOutput"
+    },
+    {
+      "id": "e87417ea-d4b4-4b50-b544-62200cc8ecd3",
+      "name": "Section 1: Log Capture & Rollback",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -208
+      ],
+      "parameters": {
+        "content": "### 1. Log Capture & Rollback\nCollects crash logs and restores the last known good pinned digest.",
+        "width": 832,
+        "height": 144,
+        "color": 7
+      }
+    },
+    {
+      "id": "9436fbc7-56c9-422f-a176-a15ca47abf76",
+      "name": "Section 2: Incident Audit & Alert",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        864,
+        -208
+      ],
+      "parameters": {
+        "content": "### 2. Incident Audit & Alert\nWrites the rollback incident to Postgres and notifies the operator channel.",
+        "width": 832,
+        "height": 144,
+        "color": 3
+      }
     }
   ],
   "connections": {
