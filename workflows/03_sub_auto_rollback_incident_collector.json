@@ -1,563 +1,516 @@
-[
-  {
-    "updatedAt": "2026-11-26T04:00:15.475Z",
-    "createdAt": "2026-11-26T03:50:02.034Z",
-    "id": "FCnF9eODxRJ1g3W8",
-    "name": "Auto Rollback Incident Collector",
-    "description": "Captures last 200 container logs, restores pinned sha256 digest and snapshot, logs rollback_incidents in Postgres, and alerts mock-sink. Also serves as workflow-level Error Trigger handler.",
-    "active": true,
-    "isArchived": false,
-    "nodes": [
-      {
-        "id": "ee96d0f0-fd37-4c0d-93cf-8f8a595db662",
-        "name": "When Rollback Triggered",
-        "type": "n8n-nodes-base.executeWorkflowTrigger",
-        "typeVersion": 1.3,
-        "position": [
-          0,
-          0
-        ],
-        "parameters": {
-          "inputSource": "workflowInputs",
-          "workflowInputs": {
-            "values": [
-              {
-                "name": "deployment_id",
-                "type": "number"
-              },
-              {
-                "name": "idempotency_key",
-                "type": "string"
-              },
-              {
-                "name": "service_name",
-                "type": "string"
-              },
-              {
-                "name": "failed_digest",
-                "type": "string"
-              },
-              {
-                "name": "pinned_digest",
-                "type": "string"
-              },
-              {
-                "name": "from_tag",
-                "type": "string"
-              },
-              {
-                "name": "snapshot_id",
-                "type": "string"
-              },
-              {
-                "name": "runner_base_url",
-                "type": "string"
-              },
-              {
-                "name": "failure_reason",
-                "type": "string"
-              },
-              {
-                "name": "trigger_source",
-                "type": "string"
-              }
-            ]
-          }
+{
+  "name": "[Docker Safe Updater] 4. Auto-Rollback Handler",
+  "description": "Captures last 200 container logs, restores pinned sha256 digest and snapshot, logs rollback_incidents in Postgres, and alerts mock-sink. Also serves as workflow-level Error Trigger handler.",
+  "active": false,
+  "nodes": [
+    {
+      "id": "ee96d0f0-fd37-4c0d-93cf-8f8a595db662",
+      "name": "When Rollback Triggered",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "inputSource": "workflowInputs",
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "deployment_id",
+              "type": "number"
+            },
+            {
+              "name": "idempotency_key",
+              "type": "string"
+            },
+            {
+              "name": "service_name",
+              "type": "string"
+            },
+            {
+              "name": "failed_digest",
+              "type": "string"
+            },
+            {
+              "name": "pinned_digest",
+              "type": "string"
+            },
+            {
+              "name": "from_tag",
+              "type": "string"
+            },
+            {
+              "name": "snapshot_id",
+              "type": "string"
+            },
+            {
+              "name": "runner_base_url",
+              "type": "string"
+            },
+            {
+              "name": "failure_reason",
+              "type": "string"
+            },
+            {
+              "name": "trigger_source",
+              "type": "string"
+            }
+          ]
         }
-      },
-      {
-        "id": "9e01e16e-624b-4bcd-9ca5-25519582413f",
-        "name": "Capture Last 200 Container Logs",
-        "type": "n8n-nodes-base.httpRequest",
-        "typeVersion": 4.5,
-        "position": [
-          272,
-          128
-        ],
-        "parameters": {
-          "method": "GET",
-          "url": "={{ ($(\"When Rollback Triggered\").first().json.runner_base_url || \"http://proj01-target-runner:8101\") + \"/services/\" + encodeURIComponent($(\"When Rollback Triggered\").first().json.service_name) + \"/logs?tail=200\" }}",
-          "options": {
-            "timeout": 5000
-          }
-        },
-        "retryOnFail": true,
-        "maxTries": 2,
-        "waitBetweenTries": 500,
-        "onError": "continueRegularOutput"
-      },
-      {
-        "id": "79c317a7-a658-49aa-a99a-f3c1460c0b52",
-        "name": "Restore Pinned Digest & Snapshot",
-        "type": "n8n-nodes-base.httpRequest",
-        "typeVersion": 4.5,
-        "position": [
-          496,
-          128
-        ],
-        "parameters": {
-          "method": "POST",
-          "url": "={{ ($(\"When Rollback Triggered\").first().json.runner_base_url || \"http://proj01-target-runner:8101\") + \"/services/\" + encodeURIComponent($(\"When Rollback Triggered\").first().json.service_name) + \"/rollback\" }}",
-          "sendBody": true,
-          "contentType": "json",
-          "specifyBody": "json",
-          "jsonBody": "={{ ({ pinned_digest: $(\"When Rollback Triggered\").first().json.pinned_digest, from_tag: $(\"When Rollback Triggered\").first().json.from_tag, snapshot_id: $(\"When Rollback Triggered\").first().json.snapshot_id || \"\", reason: $(\"When Rollback Triggered\").first().json.failure_reason || \"Automated healthcheck rollback\" }) }}",
-          "options": {
-            "timeout": 8000
-          }
-        },
-        "retryOnFail": true,
-        "maxTries": 3,
-        "waitBetweenTries": 500,
-        "onError": "continueRegularOutput"
-      },
-      {
-        "id": "923b6e32-2b39-4806-9ee7-eed4167fd60f",
-        "name": "Mark Deployment Rolled Back",
-        "type": "n8n-nodes-base.postgres",
-        "typeVersion": 2.8,
-        "position": [
-          800,
-          128
-        ],
-        "parameters": {
-          "operation": "executeQuery",
-          "query": "WITH dep AS (UPDATE proj01_docker.container_deployments SET status = 'rolled_back', active_digest = $1, healthcheck_status = 'failed_rolled_back', updated_at = NOW() WHERE id = $2 RETURNING id AS deployment_id, service_name, active_digest, status), inv AS (UPDATE proj01_docker.services_inventory SET current_digest = $1, current_tag = $3, updated_at = NOW() WHERE service_name = $4 RETURNING service_name, current_digest, current_tag) SELECT dep.deployment_id, dep.service_name, dep.active_digest, dep.status, inv.current_tag FROM dep LEFT JOIN inv ON inv.service_name = dep.service_name;",
-          "options": {
-            "queryReplacement": "={{ [$(\"Restore Pinned Digest & Snapshot\").first().json.restored_digest || $(\"When Rollback Triggered\").first().json.pinned_digest, Number($(\"When Rollback Triggered\").first().json.deployment_id), $(\"When Rollback Triggered\").first().json.from_tag, $(\"When Rollback Triggered\").first().json.service_name] }}"
-          }
-        },
-        "credentials": {
-          "postgres": {
-            "id": "cred_shared_postgres_01",
-            "name": "Shared Local Postgres"
-          }
-        }
-      },
-      {
-        "id": "01527509-64f6-4cb5-9946-6cb784545387",
-        "name": "Record Rollback Incident",
-        "type": "n8n-nodes-base.postgres",
-        "typeVersion": 2.8,
-        "position": [
-          1024,
-          128
-        ],
-        "parameters": {
-          "operation": "executeQuery",
-          "query": "INSERT INTO proj01_docker.rollback_incidents (deployment_id, idempotency_key, service_name, trigger_source, failed_digest, restored_digest, snapshot_id, snapshot_restored, failure_reason, container_logs, log_line_count, n8n_workflow_id, n8n_execution_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id AS incident_id, deployment_id, service_name, restored_digest, snapshot_restored, log_line_count, created_at;",
-          "options": {
-            "queryReplacement": "={{ [Number($(\"When Rollback Triggered\").first().json.deployment_id) || null, $(\"When Rollback Triggered\").first().json.idempotency_key || \"\", $(\"When Rollback Triggered\").first().json.service_name, $(\"When Rollback Triggered\").first().json.trigger_source || \"healthcheck_failure\", $(\"When Rollback Triggered\").first().json.failed_digest || \"\", $(\"Restore Pinned Digest & Snapshot\").first().json.restored_digest || $(\"When Rollback Triggered\").first().json.pinned_digest, $(\"When Rollback Triggered\").first().json.snapshot_id || \"\", Boolean($(\"Restore Pinned Digest & Snapshot\").first().json.snapshot_restored), $(\"When Rollback Triggered\").first().json.failure_reason || \"Healthcheck verification failed\", $(\"Capture Last 200 Container Logs\").first().json.logs || \"No container logs captured\", Number($(\"Capture Last 200 Container Logs\").first().json.line_count || 0), $workflow.id, $execution.id] }}"
-          }
-        },
-        "credentials": {
-          "postgres": {
-            "id": "cred_shared_postgres_01",
-            "name": "Shared Local Postgres"
-          }
-        }
-      },
-      {
-        "id": "e0e7b73e-5ac3-484f-9150-49f040e89f2c",
-        "name": "Dispatch Rollback Incident Alert",
-        "type": "n8n-nodes-base.httpRequest",
-        "typeVersion": 4.5,
-        "position": [
-          1248,
-          128
-        ],
-        "parameters": {
-          "method": "POST",
-          "url": "={{ ($env.SHARED_MOCK_SINK_URL || \"http://mock-sink:8091\") + \"/webhook/p01\" }}",
-          "sendBody": true,
-          "contentType": "json",
-          "specifyBody": "json",
-          "jsonBody": "={{ ({ event: \"auto_rollback_completed\", severity: \"critical\", incident_id: $(\"Record Rollback Incident\").first().json.incident_id, deployment_id: $(\"When Rollback Triggered\").first().json.deployment_id, idempotency_key: $(\"When Rollback Triggered\").first().json.idempotency_key, service_name: $(\"When Rollback Triggered\").first().json.service_name, trigger_source: $(\"When Rollback Triggered\").first().json.trigger_source || \"healthcheck_failure\", failed_digest: $(\"When Rollback Triggered\").first().json.failed_digest, restored_digest: $(\"Record Rollback Incident\").first().json.restored_digest, snapshot_id: $(\"When Rollback Triggered\").first().json.snapshot_id, snapshot_restored: $(\"Record Rollback Incident\").first().json.snapshot_restored, failure_reason: $(\"When Rollback Triggered\").first().json.failure_reason, log_line_count: $(\"Record Rollback Incident\").first().json.log_line_count, log_excerpt: String($(\"Capture Last 200 Container Logs\").first().json.logs || \"\").slice(-800), execution_id: $execution.id, timestamp: $now.toISO() }) }}",
-          "options": {
-            "timeout": 5000
-          }
-        },
-        "retryOnFail": true,
-        "maxTries": 2,
-        "waitBetweenTries": 500,
-        "onError": "continueRegularOutput"
-      },
-      {
-        "id": "438d78c4-8d36-424e-a172-7993e7bf7eb2",
-        "name": "Mark Alert Dispatched",
-        "type": "n8n-nodes-base.postgres",
-        "typeVersion": 2.8,
-        "position": [
-          1472,
-          128
-        ],
-        "parameters": {
-          "operation": "executeQuery",
-          "query": "UPDATE proj01_docker.rollback_incidents SET alert_dispatched = TRUE WHERE id = $1 RETURNING id AS incident_id, alert_dispatched;",
-          "options": {
-            "queryReplacement": "={{ [$(\"Record Rollback Incident\").first().json.incident_id] }}"
-          }
-        },
-        "credentials": {
-          "postgres": {
-            "id": "cred_shared_postgres_01",
-            "name": "Shared Local Postgres"
-          }
-        }
-      },
-      {
-        "id": "a403d5a9-ae01-4d7c-b3b4-7b7aa7c607ba",
-        "name": "Return Rollback Summary",
-        "type": "n8n-nodes-base.set",
-        "typeVersion": 3.4,
-        "position": [
-          1280,
-          0
-        ],
-        "parameters": {
-          "mode": "manual",
-          "includeOtherFields": false,
-          "assignments": {
-            "assignments": [
-              {
-                "id": "ok",
-                "name": "ok",
-                "value": false,
-                "type": "boolean"
-              },
-              {
-                "id": "status",
-                "name": "status",
-                "value": "rolled_back",
-                "type": "string"
-              },
-              {
-                "id": "rolled_back",
-                "name": "rolled_back",
-                "value": true,
-                "type": "boolean"
-              },
-              {
-                "id": "incident_id",
-                "name": "incident_id",
-                "value": "={{ Number($(\"Record Rollback Incident\").first().json.incident_id) }}",
-                "type": "number"
-              },
-              {
-                "id": "deployment_id",
-                "name": "deployment_id",
-                "value": "={{ Number($(\"When Rollback Triggered\").first().json.deployment_id) }}",
-                "type": "number"
-              },
-              {
-                "id": "service_name",
-                "name": "service_name",
-                "value": "={{ $(\"When Rollback Triggered\").first().json.service_name }}",
-                "type": "string"
-              },
-              {
-                "id": "failed_digest",
-                "name": "failed_digest",
-                "value": "={{ $(\"When Rollback Triggered\").first().json.failed_digest }}",
-                "type": "string"
-              },
-              {
-                "id": "restored_digest",
-                "name": "restored_digest",
-                "value": "={{ $(\"Record Rollback Incident\").first().json.restored_digest }}",
-                "type": "string"
-              },
-              {
-                "id": "snapshot_id",
-                "name": "snapshot_id",
-                "value": "={{ $(\"When Rollback Triggered\").first().json.snapshot_id || \"\" }}",
-                "type": "string"
-              },
-              {
-                "id": "snapshot_restored",
-                "name": "snapshot_restored",
-                "value": "={{ Boolean($(\"Record Rollback Incident\").first().json.snapshot_restored) }}",
-                "type": "boolean"
-              },
-              {
-                "id": "log_line_count",
-                "name": "log_line_count",
-                "value": "={{ Number($(\"Record Rollback Incident\").first().json.log_line_count || 0) }}",
-                "type": "number"
-              },
-              {
-                "id": "alert_dispatched",
-                "name": "alert_dispatched",
-                "value": "={{ Boolean($(\"Mark Alert Dispatched\").first().json.alert_dispatched) }}",
-                "type": "boolean"
-              },
-              {
-                "id": "failure_reason",
-                "name": "failure_reason",
-                "value": "={{ $(\"When Rollback Triggered\").first().json.failure_reason || \"Healthcheck verification failed\" }}",
-                "type": "string"
-              },
-              {
-                "id": "rollback_execution_id",
-                "name": "rollback_execution_id",
-                "value": "={{ $execution.id }}",
-                "type": "string"
-              }
-            ]
-          }
-        }
-      },
-      {
-        "id": "822c4a23-3bbd-4aab-82bf-42fcfc76f634",
-        "name": "When Workflow Errors",
-        "type": "n8n-nodes-base.errorTrigger",
-        "typeVersion": 1,
-        "position": [
-          0,
-          224
-        ],
-        "parameters": {}
-      },
-      {
-        "id": "c7a1aef3-fbad-470a-9f3c-6e024dce6de8",
-        "name": "Record Error Trigger Incident",
-        "type": "n8n-nodes-base.postgres",
-        "typeVersion": 2.8,
-        "position": [
-          272,
-          352
-        ],
-        "parameters": {
-          "operation": "executeQuery",
-          "query": "INSERT INTO proj01_docker.rollback_incidents (service_name, trigger_source, failure_reason, container_logs, log_line_count, alert_dispatched, n8n_workflow_id, n8n_execution_id, failed_node_name) VALUES ($1, 'n8n_error_trigger', $2, $3, 1, TRUE, $4, $5, $6) RETURNING id AS incident_id, created_at;",
-          "options": {
-            "queryReplacement": "={{ [$(\"When Workflow Errors\").first().json.workflow?.name || \"fleet-orchestrator\", $(\"When Workflow Errors\").first().json.execution?.error?.message || \"Unhandled workflow execution error\", JSON.stringify($(\"When Workflow Errors\").first().json.execution?.error || {}), $(\"When Workflow Errors\").first().json.workflow?.id || \"\", String($(\"When Workflow Errors\").first().json.execution?.id || \"\"), $(\"When Workflow Errors\").first().json.execution?.lastNodeExecuted || \"unknown\"] }}"
-          }
-        },
-        "credentials": {
-          "postgres": {
-            "id": "cred_shared_postgres_01",
-            "name": "Shared Local Postgres"
-          }
-        },
-        "onError": "continueRegularOutput"
-      },
-      {
-        "id": "22135e7a-0f54-49f5-af03-ddd4d8606a2d",
-        "name": "Dispatch Error Trigger Alert",
-        "type": "n8n-nodes-base.httpRequest",
-        "typeVersion": 4.5,
-        "position": [
-          496,
-          352
-        ],
-        "parameters": {
-          "method": "POST",
-          "url": "={{ ($env.SHARED_MOCK_SINK_URL || \"http://mock-sink:8091\") + \"/webhook/p01\" }}",
-          "sendBody": true,
-          "contentType": "json",
-          "specifyBody": "json",
-          "jsonBody": "={{ ({ event: \"n8n_error_trigger_incident\", severity: \"critical\", incident_id: $(\"Record Error Trigger Incident\").first().json.incident_id || null, workflow_id: $(\"When Workflow Errors\").first().json.workflow?.id || \"\", workflow_name: $(\"When Workflow Errors\").first().json.workflow?.name || \"\", failed_execution_id: $(\"When Workflow Errors\").first().json.execution?.id || \"\", failed_node: $(\"When Workflow Errors\").first().json.execution?.lastNodeExecuted || \"\", error_message: $(\"When Workflow Errors\").first().json.execution?.error?.message || \"Unknown workflow error\", execution_url: $(\"When Workflow Errors\").first().json.execution?.url || \"\", timestamp: $now.toISO() }) }}",
-          "options": {
-            "timeout": 5000
-          }
-        },
-        "retryOnFail": true,
-        "maxTries": 2,
-        "waitBetweenTries": 500,
-        "onError": "continueRegularOutput"
-      }
-    ],
-    "connections": {
-      "When Rollback Triggered": {
-        "main": [
-          [
-            {
-              "node": "Capture Last 200 Container Logs",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Capture Last 200 Container Logs": {
-        "main": [
-          [
-            {
-              "node": "Restore Pinned Digest & Snapshot",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Restore Pinned Digest & Snapshot": {
-        "main": [
-          [
-            {
-              "node": "Mark Deployment Rolled Back",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Mark Deployment Rolled Back": {
-        "main": [
-          [
-            {
-              "node": "Record Rollback Incident",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Record Rollback Incident": {
-        "main": [
-          [
-            {
-              "node": "Dispatch Rollback Incident Alert",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Dispatch Rollback Incident Alert": {
-        "main": [
-          [
-            {
-              "node": "Mark Alert Dispatched",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Mark Alert Dispatched": {
-        "main": [
-          [
-            {
-              "node": "Return Rollback Summary",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "When Workflow Errors": {
-        "main": [
-          [
-            {
-              "node": "Record Error Trigger Incident",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Record Error Trigger Incident": {
-        "main": [
-          [
-            {
-              "node": "Dispatch Error Trigger Alert",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
       }
     },
-    "settings": {
-      "executionOrder": "v1",
-      "availableInMCP": true
+    {
+      "id": "9e01e16e-624b-4bcd-9ca5-25519582413f",
+      "name": "Capture Last 200 Container Logs",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        272,
+        128
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ ($(\"When Rollback Triggered\").first().json.runner_base_url || \"http://proj01-target-runner:8101\") + \"/services/\" + encodeURIComponent($(\"When Rollback Triggered\").first().json.service_name) + \"/logs?tail=200\" }}",
+        "options": {
+          "timeout": 5000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 500,
+      "onError": "continueRegularOutput"
     },
-    "staticData": null,
-    "meta": {
-      "aiBuilderAssisted": true,
-      "builderVariant": "mcp"
+    {
+      "id": "79c317a7-a658-49aa-a99a-f3c1460c0b52",
+      "name": "Restore Pinned Digest & Snapshot",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        496,
+        128
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($(\"When Rollback Triggered\").first().json.runner_base_url || \"http://proj01-target-runner:8101\") + \"/services/\" + encodeURIComponent($(\"When Rollback Triggered\").first().json.service_name) + \"/rollback\" }}",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ ({ pinned_digest: $(\"When Rollback Triggered\").first().json.pinned_digest, from_tag: $(\"When Rollback Triggered\").first().json.from_tag, snapshot_id: $(\"When Rollback Triggered\").first().json.snapshot_id || \"\", reason: $(\"When Rollback Triggered\").first().json.failure_reason || \"Automated healthcheck rollback\" }) }}",
+        "options": {
+          "timeout": 8000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 500,
+      "onError": "continueRegularOutput"
     },
-    "nodeGroups": [
-      {
-        "id": "bb8bb50d-c0ed-4aeb-a847-7a82fcf5ecc3",
-        "name": "Capture Logs & Restore",
-        "nodeIds": [
-          "9e01e16e-624b-4bcd-9ca5-25519582413f",
-          "79c317a7-a658-49aa-a99a-f3c1460c0b52"
-        ],
-        "description": "Fetches last 200 container log lines and restores pinned sha256 digest plus snapshot"
+    {
+      "id": "923b6e32-2b39-4806-9ee7-eed4167fd60f",
+      "name": "Mark Deployment Rolled Back",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        800,
+        128
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH dep AS (UPDATE proj01_docker.container_deployments SET status = 'rolled_back', active_digest = $1, healthcheck_status = 'failed_rolled_back', updated_at = NOW() WHERE id = $2 RETURNING id AS deployment_id, service_name, active_digest, status), inv AS (UPDATE proj01_docker.services_inventory SET current_digest = $1, current_tag = $3, updated_at = NOW() WHERE service_name = $4 RETURNING service_name, current_digest, current_tag) SELECT dep.deployment_id, dep.service_name, dep.active_digest, dep.status, inv.current_tag FROM dep LEFT JOIN inv ON inv.service_name = dep.service_name;",
+        "options": {
+          "queryReplacement": "={{ [$(\"Restore Pinned Digest & Snapshot\").first().json.restored_digest || $(\"When Rollback Triggered\").first().json.pinned_digest, Number($(\"When Rollback Triggered\").first().json.deployment_id), $(\"When Rollback Triggered\").first().json.from_tag, $(\"When Rollback Triggered\").first().json.service_name] }}"
+        }
       },
-      {
-        "id": "5daf8fc1-4442-4475-b0b0-de65d91d4408",
-        "name": "Persist Incident & Notify",
-        "nodeIds": [
-          "923b6e32-2b39-4806-9ee7-eed4167fd60f",
-          "01527509-64f6-4cb5-9946-6cb784545387",
-          "e0e7b73e-5ac3-484f-9150-49f040e89f2c",
-          "438d78c4-8d36-424e-a172-7993e7bf7eb2"
-        ],
-        "description": "Marks deployment rolled_back in Postgres, inserts rollback_incidents row, alerts mock-sink"
-      },
-      {
-        "id": "e6035f0b-aa0b-4320-b555-7e324085374e",
-        "name": "Error Trigger Handler",
-        "nodeIds": [
-          "c7a1aef3-fbad-470a-9f3c-6e024dce6de8",
-          "22135e7a-0f54-49f5-af03-ddd4d8606a2d"
-        ],
-        "description": "Captures unhandled workflow failures into rollback_incidents and alerts mock-sink"
-      }
-    ],
-    "pinData": null,
-    "versionId": "7ca81474-4942-4a1b-9b5e-098eeb577c54",
-    "activeVersionId": "7ca81474-4942-4a1b-9b5e-098eeb577c54",
-    "versionCounter": 1,
-    "triggerCount": 0,
-    "sourceWorkflowId": null,
-    "tags": [
-      {
-        "updatedAt": "2026-11-26T04:00:15.445Z",
-        "createdAt": "2026-11-26T04:00:15.445Z",
-        "id": "xPDPA8oc8k6z2tyT",
-        "name": "subworkflow"
-      },
-      {
-        "updatedAt": "2026-11-26T04:00:15.452Z",
-        "createdAt": "2026-11-26T04:00:15.452Z",
-        "id": "yLnZLrMPRMlXCUvq",
-        "name": "proj01-docker"
-      },
-      {
-        "updatedAt": "2026-11-26T04:00:15.455Z",
-        "createdAt": "2026-11-26T04:00:15.455Z",
-        "id": "ngGNfpKnGbC2stWo",
-        "name": "error-handler"
-      }
-    ],
-    "shared": [
-      {
-        "updatedAt": "2026-11-26T03:50:02.034Z",
-        "createdAt": "2026-11-26T03:50:02.034Z",
-        "role": "workflow:owner",
-        "workflowId": "FCnF9eODxRJ1g3W8",
-        "projectId": "xijPJHRZH6z7wTq3",
-        "project": {
-          "updatedAt": "2026-11-26T02:47:41.107Z",
-          "createdAt": "2026-11-26T02:19:55.645Z",
-          "id": "xijPJHRZH6z7wTq3",
-          "name": "ameer hamza <ameerhamza.ec+10@gmail.com>",
-          "type": "personal",
-          "icon": null,
-          "description": null,
-          "customTelemetryTags": [],
-          "creatorId": "8820c1ff-f529-4ec8-8c96-81b320d0ac54"
+      "credentials": {
+        "postgres": {
+          "name": "Postgres"
         }
       }
-    ],
-    "versionMetadata": {
-      "name": "v1.0.0 Proj 01 Sub-WF 3",
-      "description": "Publish Proj 01 Sub-WF 3 Auto Rollback & Error Trigger handler"
+    },
+    {
+      "id": "01527509-64f6-4cb5-9946-6cb784545387",
+      "name": "Record Rollback Incident",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        1024,
+        128
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO proj01_docker.rollback_incidents (deployment_id, idempotency_key, service_name, trigger_source, failed_digest, restored_digest, snapshot_id, snapshot_restored, failure_reason, container_logs, log_line_count, n8n_workflow_id, n8n_execution_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id AS incident_id, deployment_id, service_name, restored_digest, snapshot_restored, log_line_count, created_at;",
+        "options": {
+          "queryReplacement": "={{ [Number($(\"When Rollback Triggered\").first().json.deployment_id) || null, $(\"When Rollback Triggered\").first().json.idempotency_key || \"\", $(\"When Rollback Triggered\").first().json.service_name, $(\"When Rollback Triggered\").first().json.trigger_source || \"healthcheck_failure\", $(\"When Rollback Triggered\").first().json.failed_digest || \"\", $(\"Restore Pinned Digest & Snapshot\").first().json.restored_digest || $(\"When Rollback Triggered\").first().json.pinned_digest, $(\"When Rollback Triggered\").first().json.snapshot_id || \"\", Boolean($(\"Restore Pinned Digest & Snapshot\").first().json.snapshot_restored), $(\"When Rollback Triggered\").first().json.failure_reason || \"Healthcheck verification failed\", $(\"Capture Last 200 Container Logs\").first().json.logs || \"No container logs captured\", Number($(\"Capture Last 200 Container Logs\").first().json.line_count || 0), $workflow.id, $execution.id] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "name": "Postgres"
+        }
+      }
+    },
+    {
+      "id": "e0e7b73e-5ac3-484f-9150-49f040e89f2c",
+      "name": "Dispatch Rollback Incident Alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1248,
+        128
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.SHARED_MOCK_SINK_URL || \"http://mock-sink:8091\") + \"/webhook/p01\" }}",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ ({ event: \"auto_rollback_completed\", severity: \"critical\", incident_id: $(\"Record Rollback Incident\").first().json.incident_id, deployment_id: $(\"When Rollback Triggered\").first().json.deployment_id, idempotency_key: $(\"When Rollback Triggered\").first().json.idempotency_key, service_name: $(\"When Rollback Triggered\").first().json.service_name, trigger_source: $(\"When Rollback Triggered\").first().json.trigger_source || \"healthcheck_failure\", failed_digest: $(\"When Rollback Triggered\").first().json.failed_digest, restored_digest: $(\"Record Rollback Incident\").first().json.restored_digest, snapshot_id: $(\"When Rollback Triggered\").first().json.snapshot_id, snapshot_restored: $(\"Record Rollback Incident\").first().json.snapshot_restored, failure_reason: $(\"When Rollback Triggered\").first().json.failure_reason, log_line_count: $(\"Record Rollback Incident\").first().json.log_line_count, log_excerpt: String($(\"Capture Last 200 Container Logs\").first().json.logs || \"\").slice(-800), execution_id: $execution.id, timestamp: $now.toISO() }) }}",
+        "options": {
+          "timeout": 5000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 500,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "438d78c4-8d36-424e-a172-7993e7bf7eb2",
+      "name": "Mark Alert Dispatched",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        1472,
+        128
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE proj01_docker.rollback_incidents SET alert_dispatched = TRUE WHERE id = $1 RETURNING id AS incident_id, alert_dispatched;",
+        "options": {
+          "queryReplacement": "={{ [$(\"Record Rollback Incident\").first().json.incident_id] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "name": "Postgres"
+        }
+      }
+    },
+    {
+      "id": "a403d5a9-ae01-4d7c-b3b4-7b7aa7c607ba",
+      "name": "Return Rollback Summary",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1280,
+        0
+      ],
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ok",
+              "name": "ok",
+              "value": false,
+              "type": "boolean"
+            },
+            {
+              "id": "status",
+              "name": "status",
+              "value": "rolled_back",
+              "type": "string"
+            },
+            {
+              "id": "rolled_back",
+              "name": "rolled_back",
+              "value": true,
+              "type": "boolean"
+            },
+            {
+              "id": "incident_id",
+              "name": "incident_id",
+              "value": "={{ Number($(\"Record Rollback Incident\").first().json.incident_id) }}",
+              "type": "number"
+            },
+            {
+              "id": "deployment_id",
+              "name": "deployment_id",
+              "value": "={{ Number($(\"When Rollback Triggered\").first().json.deployment_id) }}",
+              "type": "number"
+            },
+            {
+              "id": "service_name",
+              "name": "service_name",
+              "value": "={{ $(\"When Rollback Triggered\").first().json.service_name }}",
+              "type": "string"
+            },
+            {
+              "id": "failed_digest",
+              "name": "failed_digest",
+              "value": "={{ $(\"When Rollback Triggered\").first().json.failed_digest }}",
+              "type": "string"
+            },
+            {
+              "id": "restored_digest",
+              "name": "restored_digest",
+              "value": "={{ $(\"Record Rollback Incident\").first().json.restored_digest }}",
+              "type": "string"
+            },
+            {
+              "id": "snapshot_id",
+              "name": "snapshot_id",
+              "value": "={{ $(\"When Rollback Triggered\").first().json.snapshot_id || \"\" }}",
+              "type": "string"
+            },
+            {
+              "id": "snapshot_restored",
+              "name": "snapshot_restored",
+              "value": "={{ Boolean($(\"Record Rollback Incident\").first().json.snapshot_restored) }}",
+              "type": "boolean"
+            },
+            {
+              "id": "log_line_count",
+              "name": "log_line_count",
+              "value": "={{ Number($(\"Record Rollback Incident\").first().json.log_line_count || 0) }}",
+              "type": "number"
+            },
+            {
+              "id": "alert_dispatched",
+              "name": "alert_dispatched",
+              "value": "={{ Boolean($(\"Mark Alert Dispatched\").first().json.alert_dispatched) }}",
+              "type": "boolean"
+            },
+            {
+              "id": "failure_reason",
+              "name": "failure_reason",
+              "value": "={{ $(\"When Rollback Triggered\").first().json.failure_reason || \"Healthcheck verification failed\" }}",
+              "type": "string"
+            },
+            {
+              "id": "rollback_execution_id",
+              "name": "rollback_execution_id",
+              "value": "={{ $execution.id }}",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "822c4a23-3bbd-4aab-82bf-42fcfc76f634",
+      "name": "When Workflow Errors",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        224
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "c7a1aef3-fbad-470a-9f3c-6e024dce6de8",
+      "name": "Record Error Trigger Incident",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        272,
+        352
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO proj01_docker.rollback_incidents (service_name, trigger_source, failure_reason, container_logs, log_line_count, alert_dispatched, n8n_workflow_id, n8n_execution_id, failed_node_name) VALUES ($1, 'n8n_error_trigger', $2, $3, 1, TRUE, $4, $5, $6) RETURNING id AS incident_id, created_at;",
+        "options": {
+          "queryReplacement": "={{ [$(\"When Workflow Errors\").first().json.workflow?.name || \"fleet-orchestrator\", $(\"When Workflow Errors\").first().json.execution?.error?.message || \"Unhandled workflow execution error\", JSON.stringify($(\"When Workflow Errors\").first().json.execution?.error || {}), $(\"When Workflow Errors\").first().json.workflow?.id || \"\", String($(\"When Workflow Errors\").first().json.execution?.id || \"\"), $(\"When Workflow Errors\").first().json.execution?.lastNodeExecuted || \"unknown\"] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "name": "Postgres"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "22135e7a-0f54-49f5-af03-ddd4d8606a2d",
+      "name": "Dispatch Error Trigger Alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        496,
+        352
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.SHARED_MOCK_SINK_URL || \"http://mock-sink:8091\") + \"/webhook/p01\" }}",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ ({ event: \"n8n_error_trigger_incident\", severity: \"critical\", incident_id: $(\"Record Error Trigger Incident\").first().json.incident_id || null, workflow_id: $(\"When Workflow Errors\").first().json.workflow?.id || \"\", workflow_name: $(\"When Workflow Errors\").first().json.workflow?.name || \"\", failed_execution_id: $(\"When Workflow Errors\").first().json.execution?.id || \"\", failed_node: $(\"When Workflow Errors\").first().json.execution?.lastNodeExecuted || \"\", error_message: $(\"When Workflow Errors\").first().json.execution?.error?.message || \"Unknown workflow error\", execution_url: $(\"When Workflow Errors\").first().json.execution?.url || \"\", timestamp: $now.toISO() }) }}",
+        "options": {
+          "timeout": 5000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 500,
+      "onError": "continueRegularOutput"
     }
+  ],
+  "connections": {
+    "When Rollback Triggered": {
+      "main": [
+        [
+          {
+            "node": "Capture Last 200 Container Logs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Capture Last 200 Container Logs": {
+      "main": [
+        [
+          {
+            "node": "Restore Pinned Digest & Snapshot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Restore Pinned Digest & Snapshot": {
+      "main": [
+        [
+          {
+            "node": "Mark Deployment Rolled Back",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Deployment Rolled Back": {
+      "main": [
+        [
+          {
+            "node": "Record Rollback Incident",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Rollback Incident": {
+      "main": [
+        [
+          {
+            "node": "Dispatch Rollback Incident Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dispatch Rollback Incident Alert": {
+      "main": [
+        [
+          {
+            "node": "Mark Alert Dispatched",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Alert Dispatched": {
+      "main": [
+        [
+          {
+            "node": "Return Rollback Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When Workflow Errors": {
+      "main": [
+        [
+          {
+            "node": "Record Error Trigger Incident",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Error Trigger Incident": {
+      "main": [
+        [
+          {
+            "node": "Dispatch Error Trigger Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": true
+  },
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
+  },
+  "nodeGroups": [
+    {
+      "id": "bb8bb50d-c0ed-4aeb-a847-7a82fcf5ecc3",
+      "name": "Capture Logs & Restore",
+      "nodeIds": [
+        "9e01e16e-624b-4bcd-9ca5-25519582413f",
+        "79c317a7-a658-49aa-a99a-f3c1460c0b52"
+      ],
+      "description": "Fetches last 200 container log lines and restores pinned sha256 digest plus snapshot"
+    },
+    {
+      "id": "5daf8fc1-4442-4475-b0b0-de65d91d4408",
+      "name": "Persist Incident & Notify",
+      "nodeIds": [
+        "923b6e32-2b39-4806-9ee7-eed4167fd60f",
+        "01527509-64f6-4cb5-9946-6cb784545387",
+        "e0e7b73e-5ac3-484f-9150-49f040e89f2c",
+        "438d78c4-8d36-424e-a172-7993e7bf7eb2"
+      ],
+      "description": "Marks deployment rolled_back in Postgres, inserts rollback_incidents row, alerts mock-sink"
+    },
+    {
+      "id": "e6035f0b-aa0b-4320-b555-7e324085374e",
+      "name": "Error Trigger Handler",
+      "nodeIds": [
+        "c7a1aef3-fbad-470a-9f3c-6e024dce6de8",
+        "22135e7a-0f54-49f5-af03-ddd4d8606a2d"
+      ],
+      "description": "Captures unhandled workflow failures into rollback_incidents and alerts mock-sink"
+    }
+  ],
+  "pinData": null,
+  "sourceWorkflowId": null,
+  "tags": [
+    {
+      "name": "docker-safe-updater"
+    },
+    {
+      "name": "subworkflow"
+    }
+  ],
+  "versionMetadata": {
+    "name": "v1.0.0 Proj 01 Sub-WF 3",
+    "description": "Publish Proj 01 Sub-WF 3 Auto Rollback & Error Trigger handler"
   }
-]
+}

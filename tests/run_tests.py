@@ -7,13 +7,18 @@ Runs against LIVE local n8n (http://localhost:5678/webhook/p01/*),
 LIVE proj01-target-runner (http://localhost:8101),
 LIVE shared mock-sink (http://localhost:8091),
 LIVE https://api.osv.dev/v1/query (invoked by Sub-WF 1),
-and LIVE PostgreSQL schema proj01_docker in shared-postgres.
+and LIVE PostgreSQL schema proj01_docker in PostgreSQL.
 
 Zero external pip dependencies required (Python 3 stdlib only).
 """
 
 from __future__ import annotations
 
+import sys as _sys
+from pathlib import Path as _HelperPath
+if str(_HelperPath(__file__).resolve().parent) not in _sys.path:
+    _sys.path.insert(0, str(_HelperPath(__file__).resolve().parent))
+import _env_helpers as _envh
 import datetime as dt
 import json
 import os
@@ -59,36 +64,8 @@ def http_json(
 
 
 def psql_query(sql: str, db: str = "n8n_portfolio") -> str:
-    """Execute read-only or setup SQL inside shared-postgres via WSL2 Ubuntu."""
-    cmd = [
-        "wsl",
-        "-d",
-        "Ubuntu",
-        "-u",
-        "root",
-        "--",
-        "docker",
-        "exec",
-        "-i",
-        "shared-postgres",
-        "psql",
-        "-U",
-        "n8n_admin",
-        "-d",
-        db,
-        "-t",
-        "-A",
-        "-F",
-        "\t",
-    ]
-    proc = subprocess.run(
-        cmd,
-        input=sql.encode("utf-8"),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        check=True,
-    )
-    return proc.stdout.decode("utf-8", errors="replace").strip()
+    """Execute SQL inside PostgreSQL via Docker."""
+    return _envh.psql_exec(sql, default_container="p01-postgres", db=db, tuples_only=True)
 
 
 def psql_json_rows(sql: str, db: str = "n8n_portfolio") -> list[dict[str, Any]]:

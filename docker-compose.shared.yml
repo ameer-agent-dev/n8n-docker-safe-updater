@@ -1,0 +1,12 @@
+# Optional workstation override to attach sidecars to an existing shared n8n network.
+# Standalone quickstart uses docker-compose.yml directly (no external network required).
+
+services:
+  proj01-target-runner:
+    networks:
+      - app_net
+
+networks:
+  app_net:
+    name: n8n_shared_infra
+    external: true

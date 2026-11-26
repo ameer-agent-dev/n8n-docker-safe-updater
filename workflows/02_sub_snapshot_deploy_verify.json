@@ -1,1033 +1,986 @@
-[
-  {
-    "updatedAt": "2026-11-26T06:56:54.660Z",
-    "createdAt": "2026-11-26T04:02:20.700Z",
-    "id": "xLRCgjFjLOl22oB6",
-    "name": "Snapshot Deploy Verify",
-    "description": "Creates pre-update snapshot, pins sha256 digest in Postgres, deploys target digest, polls HTTP /health with retry wait, and invokes Sub-WF 3 Auto Rollback on failure.",
-    "active": true,
-    "isArchived": false,
-    "nodes": [
-      {
-        "id": "8ffc1095-e0c7-492c-a67a-21a11afe2b70",
-        "name": "When Deploy Requested",
-        "type": "n8n-nodes-base.executeWorkflowTrigger",
-        "typeVersion": 1.3,
-        "position": [
-          0,
-          192
-        ],
-        "parameters": {
-          "inputSource": "workflowInputs",
-          "workflowInputs": {
-            "values": [
-              {
-                "name": "deployment_id",
-                "type": "number"
-              },
-              {
-                "name": "idempotency_key",
-                "type": "string"
-              },
-              {
-                "name": "service_name",
-                "type": "string"
-              },
-              {
-                "name": "image_repo",
-                "type": "string"
-              },
-              {
-                "name": "from_tag",
-                "type": "string"
-              },
-              {
-                "name": "to_tag",
-                "type": "string"
-              },
-              {
-                "name": "pinned_digest",
-                "type": "string"
-              },
-              {
-                "name": "target_digest",
-                "type": "string"
-              },
-              {
-                "name": "healthcheck_url",
-                "type": "string"
-              },
-              {
-                "name": "runner_base_url",
-                "type": "string"
-              },
-              {
-                "name": "snapshot_required",
-                "type": "boolean"
-              }
-            ]
-          }
+{
+  "name": "[Docker Safe Updater] 3. Snapshot & Deploy",
+  "description": "Creates pre-update snapshot, pins sha256 digest in Postgres, deploys target digest, polls HTTP /health with retry wait, and invokes Sub-WF 3 Auto Rollback on failure.",
+  "active": false,
+  "nodes": [
+    {
+      "id": "8ffc1095-e0c7-492c-a67a-21a11afe2b70",
+      "name": "When Deploy Requested",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        0,
+        192
+      ],
+      "parameters": {
+        "inputSource": "workflowInputs",
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "deployment_id",
+              "type": "number"
+            },
+            {
+              "name": "idempotency_key",
+              "type": "string"
+            },
+            {
+              "name": "service_name",
+              "type": "string"
+            },
+            {
+              "name": "image_repo",
+              "type": "string"
+            },
+            {
+              "name": "from_tag",
+              "type": "string"
+            },
+            {
+              "name": "to_tag",
+              "type": "string"
+            },
+            {
+              "name": "pinned_digest",
+              "type": "string"
+            },
+            {
+              "name": "target_digest",
+              "type": "string"
+            },
+            {
+              "name": "healthcheck_url",
+              "type": "string"
+            },
+            {
+              "name": "runner_base_url",
+              "type": "string"
+            },
+            {
+              "name": "snapshot_required",
+              "type": "boolean"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "f3970ff9-6130-4c39-9031-988dc48d51c6",
+      "name": "Create Pre-Update Snapshot",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        224,
+        192
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($(\"When Deploy Requested\").first().json.runner_base_url || \"http://proj01-target-runner:8101\") + \"/services/\" + encodeURIComponent($(\"When Deploy Requested\").first().json.service_name) + \"/snapshot\" }}",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ ({ pinned_digest: $(\"When Deploy Requested\").first().json.pinned_digest, from_tag: $(\"When Deploy Requested\").first().json.from_tag, deployment_id: Number($(\"When Deploy Requested\").first().json.deployment_id) }) }}",
+        "options": {
+          "timeout": 8000
         }
       },
-      {
-        "id": "f3970ff9-6130-4c39-9031-988dc48d51c6",
-        "name": "Create Pre-Update Snapshot",
-        "type": "n8n-nodes-base.httpRequest",
-        "typeVersion": 4.5,
-        "position": [
-          224,
-          192
-        ],
-        "parameters": {
-          "method": "POST",
-          "url": "={{ ($(\"When Deploy Requested\").first().json.runner_base_url || \"http://proj01-target-runner:8101\") + \"/services/\" + encodeURIComponent($(\"When Deploy Requested\").first().json.service_name) + \"/snapshot\" }}",
-          "sendBody": true,
-          "contentType": "json",
-          "specifyBody": "json",
-          "jsonBody": "={{ ({ pinned_digest: $(\"When Deploy Requested\").first().json.pinned_digest, from_tag: $(\"When Deploy Requested\").first().json.from_tag, deployment_id: Number($(\"When Deploy Requested\").first().json.deployment_id) }) }}",
-          "options": {
-            "timeout": 8000
-          }
-        },
-        "retryOnFail": true,
-        "maxTries": 3,
-        "waitBetweenTries": 500,
-        "onError": "continueErrorOutput"
-      },
-      {
-        "id": "0d4ffc20-b1d5-4f65-988d-0bacbc50dec2",
-        "name": "Pin Digest & Snapshot in Postgres",
-        "type": "n8n-nodes-base.postgres",
-        "typeVersion": 2.8,
-        "position": [
-          496,
-          240
-        ],
-        "parameters": {
-          "operation": "executeQuery",
-          "query": "UPDATE proj01_docker.container_deployments SET pinned_digest = $1, snapshot_id = $2, status = 'deploying', updated_at = NOW() WHERE id = $3 RETURNING id AS deployment_id, pinned_digest, snapshot_id, status;",
-          "options": {
-            "queryReplacement": "={{ [$(\"Create Pre-Update Snapshot\").first().json.pinned_digest || $(\"When Deploy Requested\").first().json.pinned_digest, $(\"Create Pre-Update Snapshot\").first().json.snapshot_id || \"\", Number($(\"When Deploy Requested\").first().json.deployment_id)] }}"
-          }
-        },
-        "credentials": {
-          "postgres": {
-            "id": "cred_shared_postgres_01",
-            "name": "Shared Local Postgres"
-          }
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 500,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "0d4ffc20-b1d5-4f65-988d-0bacbc50dec2",
+      "name": "Pin Digest & Snapshot in Postgres",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        496,
+        240
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE proj01_docker.container_deployments SET pinned_digest = $1, snapshot_id = $2, status = 'deploying', updated_at = NOW() WHERE id = $3 RETURNING id AS deployment_id, pinned_digest, snapshot_id, status;",
+        "options": {
+          "queryReplacement": "={{ [$(\"Create Pre-Update Snapshot\").first().json.pinned_digest || $(\"When Deploy Requested\").first().json.pinned_digest, $(\"Create Pre-Update Snapshot\").first().json.snapshot_id || \"\", Number($(\"When Deploy Requested\").first().json.deployment_id)] }}"
         }
       },
-      {
-        "id": "53cf4f0b-4034-4daf-95b8-94989e743e43",
-        "name": "Deploy Target Digest",
-        "type": "n8n-nodes-base.httpRequest",
-        "typeVersion": 4.5,
-        "position": [
-          720,
-          240
-        ],
-        "parameters": {
-          "method": "POST",
-          "url": "={{ ($(\"When Deploy Requested\").first().json.runner_base_url || \"http://proj01-target-runner:8101\") + \"/services/\" + encodeURIComponent($(\"When Deploy Requested\").first().json.service_name) + \"/deploy\" }}",
-          "sendBody": true,
-          "contentType": "json",
-          "specifyBody": "json",
-          "jsonBody": "={{ ({ target_digest: $(\"When Deploy Requested\").first().json.target_digest, target_tag: $(\"When Deploy Requested\").first().json.to_tag, deployment_id: Number($(\"When Deploy Requested\").first().json.deployment_id) }) }}",
-          "options": {
-            "timeout": 8000
-          }
-        },
-        "retryOnFail": true,
-        "maxTries": 2,
-        "waitBetweenTries": 500,
-        "onError": "continueErrorOutput"
-      },
-      {
-        "id": "0d24348d-5b06-4514-af19-e0e9b47fbbbd",
-        "name": "Mark Verifying in Postgres",
-        "type": "n8n-nodes-base.postgres",
-        "typeVersion": 2.8,
-        "position": [
-          1024,
-          176
-        ],
-        "parameters": {
-          "operation": "executeQuery",
-          "query": "UPDATE proj01_docker.container_deployments SET status = 'verifying', active_digest = $1, updated_at = NOW() WHERE id = $2 RETURNING id AS deployment_id, active_digest, status;",
-          "options": {
-            "queryReplacement": "={{ [$(\"Deploy Target Digest\").first().json.active_digest || $(\"When Deploy Requested\").first().json.target_digest, Number($(\"When Deploy Requested\").first().json.deployment_id)] }}"
-          }
-        },
-        "credentials": {
-          "postgres": {
-            "id": "cred_shared_postgres_01",
-            "name": "Shared Local Postgres"
-          }
+      "credentials": {
+        "postgres": {
+          "name": "Postgres"
+        }
+      }
+    },
+    {
+      "id": "53cf4f0b-4034-4daf-95b8-94989e743e43",
+      "name": "Deploy Target Digest",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        720,
+        240
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($(\"When Deploy Requested\").first().json.runner_base_url || \"http://proj01-target-runner:8101\") + \"/services/\" + encodeURIComponent($(\"When Deploy Requested\").first().json.service_name) + \"/deploy\" }}",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ ({ target_digest: $(\"When Deploy Requested\").first().json.target_digest, target_tag: $(\"When Deploy Requested\").first().json.to_tag, deployment_id: Number($(\"When Deploy Requested\").first().json.deployment_id) }) }}",
+        "options": {
+          "timeout": 8000
         }
       },
-      {
-        "id": "edff163b-67d2-44b7-b7e6-4582824a08b7",
-        "name": "Poll Healthcheck Probe 1",
-        "type": "n8n-nodes-base.httpRequest",
-        "typeVersion": 4.5,
-        "position": [
-          1248,
-          176
-        ],
-        "parameters": {
-          "method": "GET",
-          "url": "={{ $(\"When Deploy Requested\").first().json.healthcheck_url }}",
-          "options": {
-            "timeout": 5000,
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 500,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "0d24348d-5b06-4514-af19-e0e9b47fbbbd",
+      "name": "Mark Verifying in Postgres",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        1024,
+        176
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE proj01_docker.container_deployments SET status = 'verifying', active_digest = $1, updated_at = NOW() WHERE id = $2 RETURNING id AS deployment_id, active_digest, status;",
+        "options": {
+          "queryReplacement": "={{ [$(\"Deploy Target Digest\").first().json.active_digest || $(\"When Deploy Requested\").first().json.target_digest, Number($(\"When Deploy Requested\").first().json.deployment_id)] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "name": "Postgres"
+        }
+      }
+    },
+    {
+      "id": "edff163b-67d2-44b7-b7e6-4582824a08b7",
+      "name": "Poll Healthcheck Probe 1",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1248,
+        176
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $(\"When Deploy Requested\").first().json.healthcheck_url }}",
+        "options": {
+          "timeout": 5000,
+          "response": {
             "response": {
-              "response": {
-                "fullResponse": true,
-                "neverError": true
-              }
+              "fullResponse": true,
+              "neverError": true
             }
           }
         }
+      }
+    },
+    {
+      "id": "4b7b9662-f0ca-4077-b48a-8a49ecbb7647",
+      "name": "Is Probe 1 Healthy?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1472,
+        176
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ ($json.statusCode === 200 && ($json.body?.status === \"healthy\" || $json.body?.status === \"ok\")) ? \"healthy\" : \"unhealthy\" }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              },
+              "rightValue": "healthy"
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "ed01c9a4-053c-4eee-be66-c695395d0c86",
+      "name": "Record Deployed State",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        2080,
+        128
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH dep AS (UPDATE proj01_docker.container_deployments SET status = 'deployed', active_digest = $1, healthcheck_attempts = $2, healthcheck_status = 'healthy', updated_at = NOW() WHERE id = $3 RETURNING id AS deployment_id, service_name, active_digest, snapshot_id, healthcheck_attempts, status), inv AS (UPDATE proj01_docker.services_inventory SET current_digest = $1, current_tag = $4, updated_at = NOW() WHERE service_name = $5 RETURNING service_name, current_tag, current_digest) SELECT dep.deployment_id, dep.service_name, dep.active_digest, dep.snapshot_id, dep.healthcheck_attempts, dep.status, inv.current_tag FROM dep LEFT JOIN inv ON inv.service_name = dep.service_name;",
+        "options": {
+          "queryReplacement": "={{ [$(\"When Deploy Requested\").first().json.target_digest, (() => { try { return $(\"Poll Healthcheck Probe 2\").all().length > 0 ? 2 : 1; } catch (e) { return 1; } })(), Number($(\"When Deploy Requested\").first().json.deployment_id), $(\"When Deploy Requested\").first().json.to_tag, $(\"When Deploy Requested\").first().json.service_name] }}"
+        }
       },
-      {
-        "id": "4b7b9662-f0ca-4077-b48a-8a49ecbb7647",
-        "name": "Is Probe 1 Healthy?",
-        "type": "n8n-nodes-base.if",
-        "typeVersion": 2.2,
-        "position": [
-          1472,
-          176
-        ],
-        "parameters": {
-          "conditions": {
-            "options": {
-              "caseSensitive": true,
-              "leftValue": "",
-              "typeValidation": "strict"
+      "credentials": {
+        "postgres": {
+          "name": "Postgres"
+        }
+      }
+    },
+    {
+      "id": "bfa155a7-0b7f-4cf7-9cdd-aaa273586082",
+      "name": "Notify Deploy Success",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2304,
+        128
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.SHARED_MOCK_SINK_URL || \"http://mock-sink:8091\") + \"/webhook/p01\" }}",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ ({ event: \"deployment_verified\", severity: \"info\", deployment_id: $(\"Record Deployed State\").first().json.deployment_id, idempotency_key: $(\"When Deploy Requested\").first().json.idempotency_key, service_name: $(\"When Deploy Requested\").first().json.service_name, from_tag: $(\"When Deploy Requested\").first().json.from_tag, to_tag: $(\"When Deploy Requested\").first().json.to_tag, active_digest: $(\"Record Deployed State\").first().json.active_digest, snapshot_id: $(\"Record Deployed State\").first().json.snapshot_id, healthcheck_attempts: $(\"Record Deployed State\").first().json.healthcheck_attempts, execution_id: $execution.id, timestamp: $now.toISO() }) }}",
+        "options": {
+          "timeout": 5000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 500,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "91274605-7f49-42b9-a79f-ae4766cb676c",
+      "name": "Return Deployed Summary",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2528,
+        128
+      ],
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ok",
+              "name": "ok",
+              "value": true,
+              "type": "boolean"
             },
-            "conditions": [
-              {
-                "leftValue": "={{ ($json.statusCode === 200 && ($json.body?.status === \"healthy\" || $json.body?.status === \"ok\")) ? \"healthy\" : \"unhealthy\" }}",
-                "operator": {
-                  "type": "string",
-                  "operation": "equals"
-                },
-                "rightValue": "healthy"
-              }
-            ],
-            "combinator": "and"
-          }
+            {
+              "id": "status",
+              "name": "status",
+              "value": "deployed",
+              "type": "string"
+            },
+            {
+              "id": "rolled_back",
+              "name": "rolled_back",
+              "value": false,
+              "type": "boolean"
+            },
+            {
+              "id": "deployment_id",
+              "name": "deployment_id",
+              "value": "={{ Number($(\"Record Deployed State\").first().json.deployment_id) }}",
+              "type": "number"
+            },
+            {
+              "id": "service_name",
+              "name": "service_name",
+              "value": "={{ $(\"When Deploy Requested\").first().json.service_name }}",
+              "type": "string"
+            },
+            {
+              "id": "active_digest",
+              "name": "active_digest",
+              "value": "={{ $(\"Record Deployed State\").first().json.active_digest }}",
+              "type": "string"
+            },
+            {
+              "id": "active_tag",
+              "name": "active_tag",
+              "value": "={{ $(\"When Deploy Requested\").first().json.to_tag }}",
+              "type": "string"
+            },
+            {
+              "id": "snapshot_id",
+              "name": "snapshot_id",
+              "value": "={{ $(\"Record Deployed State\").first().json.snapshot_id || \"\" }}",
+              "type": "string"
+            },
+            {
+              "id": "healthcheck_attempts",
+              "name": "healthcheck_attempts",
+              "value": "={{ Number($(\"Record Deployed State\").first().json.healthcheck_attempts || 1) }}",
+              "type": "number"
+            },
+            {
+              "id": "incident_id",
+              "name": "incident_id",
+              "value": 0,
+              "type": "number"
+            },
+            {
+              "id": "log_line_count",
+              "name": "log_line_count",
+              "value": 0,
+              "type": "number"
+            },
+            {
+              "id": "deploy_execution_id",
+              "name": "deploy_execution_id",
+              "value": "={{ $execution.id }}",
+              "type": "string"
+            }
+          ]
         }
+      }
+    },
+    {
+      "id": "a3006a49-bc6b-48e5-ad70-14aeefd65b42",
+      "name": "Wait Before Retry Probe",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1552,
+        240
+      ],
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": 2,
+        "unit": "seconds"
       },
-      {
-        "id": "ed01c9a4-053c-4eee-be66-c695395d0c86",
-        "name": "Record Deployed State",
-        "type": "n8n-nodes-base.postgres",
-        "typeVersion": 2.8,
-        "position": [
-          2080,
-          128
-        ],
-        "parameters": {
-          "operation": "executeQuery",
-          "query": "WITH dep AS (UPDATE proj01_docker.container_deployments SET status = 'deployed', active_digest = $1, healthcheck_attempts = $2, healthcheck_status = 'healthy', updated_at = NOW() WHERE id = $3 RETURNING id AS deployment_id, service_name, active_digest, snapshot_id, healthcheck_attempts, status), inv AS (UPDATE proj01_docker.services_inventory SET current_digest = $1, current_tag = $4, updated_at = NOW() WHERE service_name = $5 RETURNING service_name, current_tag, current_digest) SELECT dep.deployment_id, dep.service_name, dep.active_digest, dep.snapshot_id, dep.healthcheck_attempts, dep.status, inv.current_tag FROM dep LEFT JOIN inv ON inv.service_name = dep.service_name;",
-          "options": {
-            "queryReplacement": "={{ [$(\"When Deploy Requested\").first().json.target_digest, (() => { try { return $(\"Poll Healthcheck Probe 2\").all().length > 0 ? 2 : 1; } catch (e) { return 1; } })(), Number($(\"When Deploy Requested\").first().json.deployment_id), $(\"When Deploy Requested\").first().json.to_tag, $(\"When Deploy Requested\").first().json.service_name] }}"
-          }
-        },
-        "credentials": {
-          "postgres": {
-            "id": "cred_shared_postgres_01",
-            "name": "Shared Local Postgres"
-          }
-        }
-      },
-      {
-        "id": "bfa155a7-0b7f-4cf7-9cdd-aaa273586082",
-        "name": "Notify Deploy Success",
-        "type": "n8n-nodes-base.httpRequest",
-        "typeVersion": 4.5,
-        "position": [
-          2304,
-          128
-        ],
-        "parameters": {
-          "method": "POST",
-          "url": "={{ ($env.SHARED_MOCK_SINK_URL || \"http://mock-sink:8091\") + \"/webhook/p01\" }}",
-          "sendBody": true,
-          "contentType": "json",
-          "specifyBody": "json",
-          "jsonBody": "={{ ({ event: \"deployment_verified\", severity: \"info\", deployment_id: $(\"Record Deployed State\").first().json.deployment_id, idempotency_key: $(\"When Deploy Requested\").first().json.idempotency_key, service_name: $(\"When Deploy Requested\").first().json.service_name, from_tag: $(\"When Deploy Requested\").first().json.from_tag, to_tag: $(\"When Deploy Requested\").first().json.to_tag, active_digest: $(\"Record Deployed State\").first().json.active_digest, snapshot_id: $(\"Record Deployed State\").first().json.snapshot_id, healthcheck_attempts: $(\"Record Deployed State\").first().json.healthcheck_attempts, execution_id: $execution.id, timestamp: $now.toISO() }) }}",
-          "options": {
-            "timeout": 5000
-          }
-        },
-        "retryOnFail": true,
-        "maxTries": 2,
-        "waitBetweenTries": 500,
-        "onError": "continueRegularOutput"
-      },
-      {
-        "id": "91274605-7f49-42b9-a79f-ae4766cb676c",
-        "name": "Return Deployed Summary",
-        "type": "n8n-nodes-base.set",
-        "typeVersion": 3.4,
-        "position": [
-          2528,
-          128
-        ],
-        "parameters": {
-          "mode": "manual",
-          "includeOtherFields": false,
-          "assignments": {
-            "assignments": [
-              {
-                "id": "ok",
-                "name": "ok",
-                "value": true,
-                "type": "boolean"
-              },
-              {
-                "id": "status",
-                "name": "status",
-                "value": "deployed",
-                "type": "string"
-              },
-              {
-                "id": "rolled_back",
-                "name": "rolled_back",
-                "value": false,
-                "type": "boolean"
-              },
-              {
-                "id": "deployment_id",
-                "name": "deployment_id",
-                "value": "={{ Number($(\"Record Deployed State\").first().json.deployment_id) }}",
-                "type": "number"
-              },
-              {
-                "id": "service_name",
-                "name": "service_name",
-                "value": "={{ $(\"When Deploy Requested\").first().json.service_name }}",
-                "type": "string"
-              },
-              {
-                "id": "active_digest",
-                "name": "active_digest",
-                "value": "={{ $(\"Record Deployed State\").first().json.active_digest }}",
-                "type": "string"
-              },
-              {
-                "id": "active_tag",
-                "name": "active_tag",
-                "value": "={{ $(\"When Deploy Requested\").first().json.to_tag }}",
-                "type": "string"
-              },
-              {
-                "id": "snapshot_id",
-                "name": "snapshot_id",
-                "value": "={{ $(\"Record Deployed State\").first().json.snapshot_id || \"\" }}",
-                "type": "string"
-              },
-              {
-                "id": "healthcheck_attempts",
-                "name": "healthcheck_attempts",
-                "value": "={{ Number($(\"Record Deployed State\").first().json.healthcheck_attempts || 1) }}",
-                "type": "number"
-              },
-              {
-                "id": "incident_id",
-                "name": "incident_id",
-                "value": 0,
-                "type": "number"
-              },
-              {
-                "id": "log_line_count",
-                "name": "log_line_count",
-                "value": 0,
-                "type": "number"
-              },
-              {
-                "id": "deploy_execution_id",
-                "name": "deploy_execution_id",
-                "value": "={{ $execution.id }}",
-                "type": "string"
-              }
-            ]
-          }
-        }
-      },
-      {
-        "id": "a3006a49-bc6b-48e5-ad70-14aeefd65b42",
-        "name": "Wait Before Retry Probe",
-        "type": "n8n-nodes-base.wait",
-        "typeVersion": 1.1,
-        "position": [
-          1552,
-          240
-        ],
-        "parameters": {
-          "resume": "timeInterval",
-          "amount": 2,
-          "unit": "seconds"
-        },
-        "webhookId": "2f103360-7635-4f8c-a304-78b4f0f92350"
-      },
-      {
-        "id": "76742b21-db55-4f61-b532-bb6de9fe0e83",
-        "name": "Poll Healthcheck Probe 2",
-        "type": "n8n-nodes-base.httpRequest",
-        "typeVersion": 4.5,
-        "position": [
-          1776,
-          240
-        ],
-        "parameters": {
-          "method": "GET",
-          "url": "={{ $(\"When Deploy Requested\").first().json.healthcheck_url }}",
-          "options": {
-            "timeout": 5000,
+      "webhookId": "2f103360-7635-4f8c-a304-78b4f0f92350"
+    },
+    {
+      "id": "76742b21-db55-4f61-b532-bb6de9fe0e83",
+      "name": "Poll Healthcheck Probe 2",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1776,
+        240
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $(\"When Deploy Requested\").first().json.healthcheck_url }}",
+        "options": {
+          "timeout": 5000,
+          "response": {
             "response": {
-              "response": {
-                "fullResponse": true,
-                "neverError": true
-              }
+              "fullResponse": true,
+              "neverError": true
             }
           }
         }
-      },
-      {
-        "id": "62fc8270-5620-447e-8c6b-749fcf86cbc6",
-        "name": "Is Probe 2 Healthy?",
-        "type": "n8n-nodes-base.if",
-        "typeVersion": 2.2,
-        "position": [
-          2000,
-          240
-        ],
-        "parameters": {
-          "conditions": {
-            "options": {
-              "caseSensitive": true,
-              "leftValue": "",
-              "typeValidation": "strict"
-            },
-            "conditions": [
-              {
-                "leftValue": "={{ ($json.statusCode === 200 && ($json.body?.status === \"healthy\" || $json.body?.status === \"ok\")) ? \"healthy\" : \"unhealthy\" }}",
-                "operator": {
-                  "type": "string",
-                  "operation": "equals"
-                },
-                "rightValue": "healthy"
-              }
-            ],
-            "combinator": "and"
-          }
-        }
-      },
-      {
-        "id": "9d8fcaba-3c7a-4c23-8f3a-b861a2f56d04",
-        "name": "Normalize Rollback Context",
-        "type": "n8n-nodes-base.set",
-        "typeVersion": 3.4,
-        "position": [
-          2080,
-          416
-        ],
-        "parameters": {
-          "mode": "manual",
-          "includeOtherFields": false,
-          "assignments": {
-            "assignments": [
-              {
-                "id": "trigger_source",
-                "name": "trigger_source",
-                "value": "={{ $json.statusCode ? \"healthcheck_failure\" : \"deploy_failure\" }}",
-                "type": "string"
-              },
-              {
-                "id": "failure_reason",
-                "name": "failure_reason",
-                "value": "={{ $json.statusCode ? (\"Healthcheck failed with HTTP \" + String($json.statusCode) + \": \" + String($json.body?.error || \"unhealthy\")) : (\"Snapshot/Deploy step failed: \" + String($json.message || $json.error?.message || \"HTTP error\")) }}",
-                "type": "string"
-              },
-              {
-                "id": "healthcheck_attempts",
-                "name": "healthcheck_attempts",
-                "value": "={{ $json.statusCode ? 2 : 0 }}",
-                "type": "number"
-              },
-              {
-                "id": "snapshot_id",
-                "name": "snapshot_id",
-                "value": "={{ (() => { try { return $(\"Create Pre-Update Snapshot\").first().json.snapshot_id || \"\"; } catch (e) { return \"\"; } })() }}",
-                "type": "string"
-              }
-            ]
-          }
-        }
-      },
-      {
-        "id": "c017db31-4e07-40e0-b4b1-4b270794a67c",
-        "name": "Mark Rolling Back in Postgres",
-        "type": "n8n-nodes-base.postgres",
-        "typeVersion": 2.8,
-        "position": [
-          2304,
-          416
-        ],
-        "parameters": {
-          "operation": "executeQuery",
-          "query": "UPDATE proj01_docker.container_deployments SET status = 'rolling_back', healthcheck_attempts = $1, healthcheck_status = 'unhealthy', updated_at = NOW() WHERE id = $2 RETURNING id AS deployment_id, COALESCE(snapshot_id, '') AS snapshot_id, status;",
+      }
+    },
+    {
+      "id": "62fc8270-5620-447e-8c6b-749fcf86cbc6",
+      "name": "Is Probe 2 Healthy?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2000,
+        240
+      ],
+      "parameters": {
+        "conditions": {
           "options": {
-            "queryReplacement": "={{ [Number($(\"Normalize Rollback Context\").first().json.healthcheck_attempts || 0), Number($(\"When Deploy Requested\").first().json.deployment_id)] }}"
-          }
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ ($json.statusCode === 200 && ($json.body?.status === \"healthy\" || $json.body?.status === \"ok\")) ? \"healthy\" : \"unhealthy\" }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              },
+              "rightValue": "healthy"
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "9d8fcaba-3c7a-4c23-8f3a-b861a2f56d04",
+      "name": "Normalize Rollback Context",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2080,
+        416
+      ],
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "trigger_source",
+              "name": "trigger_source",
+              "value": "={{ $json.statusCode ? \"healthcheck_failure\" : \"deploy_failure\" }}",
+              "type": "string"
+            },
+            {
+              "id": "failure_reason",
+              "name": "failure_reason",
+              "value": "={{ $json.statusCode ? (\"Healthcheck failed with HTTP \" + String($json.statusCode) + \": \" + String($json.body?.error || \"unhealthy\")) : (\"Snapshot/Deploy step failed: \" + String($json.message || $json.error?.message || \"HTTP error\")) }}",
+              "type": "string"
+            },
+            {
+              "id": "healthcheck_attempts",
+              "name": "healthcheck_attempts",
+              "value": "={{ $json.statusCode ? 2 : 0 }}",
+              "type": "number"
+            },
+            {
+              "id": "snapshot_id",
+              "name": "snapshot_id",
+              "value": "={{ (() => { try { return $(\"Create Pre-Update Snapshot\").first().json.snapshot_id || \"\"; } catch (e) { return \"\"; } })() }}",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "c017db31-4e07-40e0-b4b1-4b270794a67c",
+      "name": "Mark Rolling Back in Postgres",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        2304,
+        416
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE proj01_docker.container_deployments SET status = 'rolling_back', healthcheck_attempts = $1, healthcheck_status = 'unhealthy', updated_at = NOW() WHERE id = $2 RETURNING id AS deployment_id, COALESCE(snapshot_id, '') AS snapshot_id, status;",
+        "options": {
+          "queryReplacement": "={{ [Number($(\"Normalize Rollback Context\").first().json.healthcheck_attempts || 0), Number($(\"When Deploy Requested\").first().json.deployment_id)] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "name": "Postgres"
+        }
+      }
+    },
+    {
+      "id": "f5eca77d-288a-4077-9229-3c8839ea5dfe",
+      "name": "Invoke Auto Rollback (Sub-WF 3)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        2528,
+        416
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "__SUB3_WORKFLOW_ID__"
         },
-        "credentials": {
-          "postgres": {
-            "id": "cred_shared_postgres_01",
-            "name": "Shared Local Postgres"
-          }
-        }
-      },
-      {
-        "id": "f5eca77d-288a-4077-9229-3c8839ea5dfe",
-        "name": "Invoke Auto Rollback (Sub-WF 3)",
-        "type": "n8n-nodes-base.executeWorkflow",
-        "typeVersion": 1.4,
-        "position": [
-          2528,
-          416
-        ],
-        "parameters": {
-          "source": "database",
-          "workflowId": {
-            "__rl": true,
-            "mode": "id",
-            "value": "FCnF9eODxRJ1g3W8"
+        "mode": "once",
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "deployment_id": "={{ Number($(\"When Deploy Requested\").first().json.deployment_id) }}",
+            "idempotency_key": "={{ $(\"When Deploy Requested\").first().json.idempotency_key }}",
+            "service_name": "={{ $(\"When Deploy Requested\").first().json.service_name }}",
+            "failed_digest": "={{ $(\"When Deploy Requested\").first().json.target_digest }}",
+            "pinned_digest": "={{ $(\"When Deploy Requested\").first().json.pinned_digest }}",
+            "from_tag": "={{ $(\"When Deploy Requested\").first().json.from_tag }}",
+            "snapshot_id": "={{ $(\"Mark Rolling Back in Postgres\").first().json.snapshot_id || \"\" }}",
+            "runner_base_url": "={{ $(\"When Deploy Requested\").first().json.runner_base_url }}",
+            "failure_reason": "={{ $(\"Normalize Rollback Context\").first().json.failure_reason }}",
+            "trigger_source": "={{ $(\"Normalize Rollback Context\").first().json.trigger_source }}"
           },
-          "mode": "once",
-          "workflowInputs": {
-            "mappingMode": "defineBelow",
-            "value": {
-              "deployment_id": "={{ Number($(\"When Deploy Requested\").first().json.deployment_id) }}",
-              "idempotency_key": "={{ $(\"When Deploy Requested\").first().json.idempotency_key }}",
-              "service_name": "={{ $(\"When Deploy Requested\").first().json.service_name }}",
-              "failed_digest": "={{ $(\"When Deploy Requested\").first().json.target_digest }}",
-              "pinned_digest": "={{ $(\"When Deploy Requested\").first().json.pinned_digest }}",
-              "from_tag": "={{ $(\"When Deploy Requested\").first().json.from_tag }}",
-              "snapshot_id": "={{ $(\"Mark Rolling Back in Postgres\").first().json.snapshot_id || \"\" }}",
-              "runner_base_url": "={{ $(\"When Deploy Requested\").first().json.runner_base_url }}",
-              "failure_reason": "={{ $(\"Normalize Rollback Context\").first().json.failure_reason }}",
-              "trigger_source": "={{ $(\"Normalize Rollback Context\").first().json.trigger_source }}"
+          "schema": [
+            {
+              "id": "deployment_id",
+              "displayName": "deployment_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "number"
             },
-            "schema": [
-              {
-                "id": "deployment_id",
-                "displayName": "deployment_id",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "number"
-              },
-              {
-                "id": "idempotency_key",
-                "displayName": "idempotency_key",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "string"
-              },
-              {
-                "id": "service_name",
-                "displayName": "service_name",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "string"
-              },
-              {
-                "id": "failed_digest",
-                "displayName": "failed_digest",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "string"
-              },
-              {
-                "id": "pinned_digest",
-                "displayName": "pinned_digest",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "string"
-              },
-              {
-                "id": "from_tag",
-                "displayName": "from_tag",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "string"
-              },
-              {
-                "id": "snapshot_id",
-                "displayName": "snapshot_id",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "string"
-              },
-              {
-                "id": "runner_base_url",
-                "displayName": "runner_base_url",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "string"
-              },
-              {
-                "id": "failure_reason",
-                "displayName": "failure_reason",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "string"
-              },
-              {
-                "id": "trigger_source",
-                "displayName": "trigger_source",
-                "required": false,
-                "defaultMatch": false,
-                "display": true,
-                "canBeUsedToMatch": true,
-                "type": "string"
-              }
-            ]
-          },
-          "options": {
-            "waitForSubWorkflow": true
-          }
-        }
-      },
-      {
-        "id": "e9899dcd-d8f8-4f9b-a9c6-29991f64cef2",
-        "name": "Return Rolled Back Summary",
-        "type": "n8n-nodes-base.set",
-        "typeVersion": 3.4,
-        "position": [
-          2752,
-          416
-        ],
-        "parameters": {
-          "mode": "manual",
-          "includeOtherFields": false,
-          "assignments": {
-            "assignments": [
-              {
-                "id": "ok",
-                "name": "ok",
-                "value": false,
-                "type": "boolean"
-              },
-              {
-                "id": "status",
-                "name": "status",
-                "value": "rolled_back",
-                "type": "string"
-              },
-              {
-                "id": "rolled_back",
-                "name": "rolled_back",
-                "value": true,
-                "type": "boolean"
-              },
-              {
-                "id": "deployment_id",
-                "name": "deployment_id",
-                "value": "={{ Number($(\"When Deploy Requested\").first().json.deployment_id) }}",
-                "type": "number"
-              },
-              {
-                "id": "service_name",
-                "name": "service_name",
-                "value": "={{ $(\"When Deploy Requested\").first().json.service_name }}",
-                "type": "string"
-              },
-              {
-                "id": "active_digest",
-                "name": "active_digest",
-                "value": "={{ $(\"Invoke Auto Rollback (Sub-WF 3)\").first().json.restored_digest || $(\"When Deploy Requested\").first().json.pinned_digest }}",
-                "type": "string"
-              },
-              {
-                "id": "active_tag",
-                "name": "active_tag",
-                "value": "={{ $(\"When Deploy Requested\").first().json.from_tag }}",
-                "type": "string"
-              },
-              {
-                "id": "snapshot_id",
-                "name": "snapshot_id",
-                "value": "={{ $(\"Mark Rolling Back in Postgres\").first().json.snapshot_id || \"\" }}",
-                "type": "string"
-              },
-              {
-                "id": "snapshot_restored",
-                "name": "snapshot_restored",
-                "value": "={{ Boolean($(\"Invoke Auto Rollback (Sub-WF 3)\").first().json.snapshot_restored) }}",
-                "type": "boolean"
-              },
-              {
-                "id": "healthcheck_attempts",
-                "name": "healthcheck_attempts",
-                "value": "={{ Number($(\"Normalize Rollback Context\").first().json.healthcheck_attempts || 2) }}",
-                "type": "number"
-              },
-              {
-                "id": "incident_id",
-                "name": "incident_id",
-                "value": "={{ Number($(\"Invoke Auto Rollback (Sub-WF 3)\").first().json.incident_id || 0) }}",
-                "type": "number"
-              },
-              {
-                "id": "log_line_count",
-                "name": "log_line_count",
-                "value": "={{ Number($(\"Invoke Auto Rollback (Sub-WF 3)\").first().json.log_line_count || 0) }}",
-                "type": "number"
-              },
-              {
-                "id": "failure_reason",
-                "name": "failure_reason",
-                "value": "={{ $(\"Normalize Rollback Context\").first().json.failure_reason }}",
-                "type": "string"
-              },
-              {
-                "id": "deploy_execution_id",
-                "name": "deploy_execution_id",
-                "value": "={{ $execution.id }}",
-                "type": "string"
-              }
-            ]
-          }
+            {
+              "id": "idempotency_key",
+              "displayName": "idempotency_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "service_name",
+              "displayName": "service_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "failed_digest",
+              "displayName": "failed_digest",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "pinned_digest",
+              "displayName": "pinned_digest",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "from_tag",
+              "displayName": "from_tag",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "snapshot_id",
+              "displayName": "snapshot_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "runner_base_url",
+              "displayName": "runner_base_url",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "failure_reason",
+              "displayName": "failure_reason",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "trigger_source",
+              "displayName": "trigger_source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "waitForSubWorkflow": true
         }
       }
-    ],
-    "connections": {
-      "When Deploy Requested": {
-        "main": [
-          [
-            {
-              "node": "Create Pre-Update Snapshot",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Create Pre-Update Snapshot": {
-        "main": [
-          [
-            {
-              "node": "Pin Digest & Snapshot in Postgres",
-              "type": "main",
-              "index": 0
-            }
-          ],
-          [
-            {
-              "node": "Normalize Rollback Context",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Pin Digest & Snapshot in Postgres": {
-        "main": [
-          [
-            {
-              "node": "Deploy Target Digest",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Deploy Target Digest": {
-        "main": [
-          [
-            {
-              "node": "Mark Verifying in Postgres",
-              "type": "main",
-              "index": 0
-            }
-          ],
-          [
-            {
-              "node": "Normalize Rollback Context",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Mark Verifying in Postgres": {
-        "main": [
-          [
-            {
-              "node": "Poll Healthcheck Probe 1",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Poll Healthcheck Probe 1": {
-        "main": [
-          [
-            {
-              "node": "Is Probe 1 Healthy?",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Is Probe 1 Healthy?": {
-        "main": [
-          [
-            {
-              "node": "Record Deployed State",
-              "type": "main",
-              "index": 0
-            }
-          ],
-          [
-            {
-              "node": "Wait Before Retry Probe",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Record Deployed State": {
-        "main": [
-          [
-            {
-              "node": "Notify Deploy Success",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Notify Deploy Success": {
-        "main": [
-          [
-            {
-              "node": "Return Deployed Summary",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Wait Before Retry Probe": {
-        "main": [
-          [
-            {
-              "node": "Poll Healthcheck Probe 2",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Poll Healthcheck Probe 2": {
-        "main": [
-          [
-            {
-              "node": "Is Probe 2 Healthy?",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Is Probe 2 Healthy?": {
-        "main": [
-          [
-            {
-              "node": "Record Deployed State",
-              "type": "main",
-              "index": 0
-            }
-          ],
-          [
-            {
-              "node": "Normalize Rollback Context",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Normalize Rollback Context": {
-        "main": [
-          [
-            {
-              "node": "Mark Rolling Back in Postgres",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Mark Rolling Back in Postgres": {
-        "main": [
-          [
-            {
-              "node": "Invoke Auto Rollback (Sub-WF 3)",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      },
-      "Invoke Auto Rollback (Sub-WF 3)": {
-        "main": [
-          [
-            {
-              "node": "Return Rolled Back Summary",
-              "type": "main",
-              "index": 0
-            }
-          ]
-        ]
-      }
     },
-    "settings": {
-      "executionOrder": "v1",
-      "availableInMCP": true,
-      "errorWorkflow": "FCnF9eODxRJ1g3W8"
-    },
-    "staticData": null,
-    "meta": {
-      "aiBuilderAssisted": true,
-      "builderVariant": "mcp"
-    },
-    "nodeGroups": [
-      {
-        "id": "9f1c9d08-c5f1-4e2d-8b6a-1d7cbbdee332",
-        "name": "Pin & Deploy Target",
-        "nodeIds": [
-          "0d4ffc20-b1d5-4f65-988d-0bacbc50dec2",
-          "53cf4f0b-4034-4daf-95b8-94989e743e43"
-        ],
-        "description": "Pins current sha256 digest and snapshot ID in Postgres, then deploys target image digest"
-      },
-      {
-        "id": "504d78d3-ba72-4e8a-84d5-4489f9324054",
-        "name": "Healthcheck Probe 1",
-        "nodeIds": [
-          "0d24348d-5b06-4514-af19-e0e9b47fbbbd",
-          "edff163b-67d2-44b7-b7e6-4582824a08b7",
-          "4b7b9662-f0ca-4077-b48a-8a49ecbb7647"
-        ],
-        "description": "Marks deployment verifying and executes initial HTTP /health verification probe"
-      },
-      {
-        "id": "53a264d1-2438-4f99-a99b-7b27241f6c39",
-        "name": "Healthcheck Probe 2",
-        "nodeIds": [
-          "a3006a49-bc6b-48e5-ad70-14aeefd65b42",
-          "76742b21-db55-4f61-b532-bb6de9fe0e83",
-          "62fc8270-5620-447e-8c6b-749fcf86cbc6"
-        ],
-        "description": "Waits 2 seconds and executes retry HTTP /health verification probe before rollback"
-      },
-      {
-        "id": "596ddb6e-1c94-4166-bb84-d13e33ebb04f",
-        "name": "Finalize Healthy Deploy",
-        "nodeIds": [
-          "ed01c9a4-053c-4eee-be66-c695395d0c86",
-          "bfa155a7-0b7f-4cf7-9cdd-aaa273586082",
-          "91274605-7f49-42b9-a79f-ae4766cb676c"
-        ],
-        "description": "Atomically updates deployments and services_inventory in Postgres and notifies mock-sink"
-      },
-      {
-        "id": "0868493d-98c6-4321-a816-48d198161006",
-        "name": "Auto Rollback Execution",
-        "nodeIds": [
-          "9d8fcaba-3c7a-4c23-8f3a-b861a2f56d04",
-          "c017db31-4e07-40e0-b4b1-4b270794a67c",
-          "f5eca77d-288a-4077-9229-3c8839ea5dfe",
-          "e9899dcd-d8f8-4f9b-a9c6-29991f64cef2"
-        ],
-        "description": "Marks rolling_back and invokes Sub-WF 3 to capture logs and restore pinned sha256 digest"
-      }
-    ],
-    "pinData": null,
-    "versionId": "51755e4e-ff36-4de6-a5f6-05ce50499aeb",
-    "activeVersionId": "51755e4e-ff36-4de6-a5f6-05ce50499aeb",
-    "versionCounter": 3,
-    "triggerCount": 0,
-    "sourceWorkflowId": null,
-    "tags": [
-      {
-        "updatedAt": "2026-11-26T04:00:15.445Z",
-        "createdAt": "2026-11-26T04:00:15.445Z",
-        "id": "xPDPA8oc8k6z2tyT",
-        "name": "subworkflow"
-      },
-      {
-        "updatedAt": "2026-11-26T04:00:15.452Z",
-        "createdAt": "2026-11-26T04:00:15.452Z",
-        "id": "yLnZLrMPRMlXCUvq",
-        "name": "proj01-docker"
-      },
-      {
-        "updatedAt": "2026-11-26T04:08:50.060Z",
-        "createdAt": "2026-11-26T04:08:50.060Z",
-        "id": "CaLMLlja8LgQrk1M",
-        "name": "deployment"
-      }
-    ],
-    "shared": [
-      {
-        "updatedAt": "2026-11-26T04:02:20.700Z",
-        "createdAt": "2026-11-26T04:02:20.700Z",
-        "role": "workflow:owner",
-        "workflowId": "xLRCgjFjLOl22oB6",
-        "projectId": "xijPJHRZH6z7wTq3",
-        "project": {
-          "updatedAt": "2026-11-26T02:47:41.107Z",
-          "createdAt": "2026-11-26T02:19:55.645Z",
-          "id": "xijPJHRZH6z7wTq3",
-          "name": "ameer hamza <ameerhamza.ec+10@gmail.com>",
-          "type": "personal",
-          "icon": null,
-          "description": null,
-          "customTelemetryTags": [],
-          "creatorId": "8820c1ff-f529-4ec8-8c96-81b320d0ac54"
+    {
+      "id": "e9899dcd-d8f8-4f9b-a9c6-29991f64cef2",
+      "name": "Return Rolled Back Summary",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2752,
+        416
+      ],
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ok",
+              "name": "ok",
+              "value": false,
+              "type": "boolean"
+            },
+            {
+              "id": "status",
+              "name": "status",
+              "value": "rolled_back",
+              "type": "string"
+            },
+            {
+              "id": "rolled_back",
+              "name": "rolled_back",
+              "value": true,
+              "type": "boolean"
+            },
+            {
+              "id": "deployment_id",
+              "name": "deployment_id",
+              "value": "={{ Number($(\"When Deploy Requested\").first().json.deployment_id) }}",
+              "type": "number"
+            },
+            {
+              "id": "service_name",
+              "name": "service_name",
+              "value": "={{ $(\"When Deploy Requested\").first().json.service_name }}",
+              "type": "string"
+            },
+            {
+              "id": "active_digest",
+              "name": "active_digest",
+              "value": "={{ $(\"Invoke Auto Rollback (Sub-WF 3)\").first().json.restored_digest || $(\"When Deploy Requested\").first().json.pinned_digest }}",
+              "type": "string"
+            },
+            {
+              "id": "active_tag",
+              "name": "active_tag",
+              "value": "={{ $(\"When Deploy Requested\").first().json.from_tag }}",
+              "type": "string"
+            },
+            {
+              "id": "snapshot_id",
+              "name": "snapshot_id",
+              "value": "={{ $(\"Mark Rolling Back in Postgres\").first().json.snapshot_id || \"\" }}",
+              "type": "string"
+            },
+            {
+              "id": "snapshot_restored",
+              "name": "snapshot_restored",
+              "value": "={{ Boolean($(\"Invoke Auto Rollback (Sub-WF 3)\").first().json.snapshot_restored) }}",
+              "type": "boolean"
+            },
+            {
+              "id": "healthcheck_attempts",
+              "name": "healthcheck_attempts",
+              "value": "={{ Number($(\"Normalize Rollback Context\").first().json.healthcheck_attempts || 2) }}",
+              "type": "number"
+            },
+            {
+              "id": "incident_id",
+              "name": "incident_id",
+              "value": "={{ Number($(\"Invoke Auto Rollback (Sub-WF 3)\").first().json.incident_id || 0) }}",
+              "type": "number"
+            },
+            {
+              "id": "log_line_count",
+              "name": "log_line_count",
+              "value": "={{ Number($(\"Invoke Auto Rollback (Sub-WF 3)\").first().json.log_line_count || 0) }}",
+              "type": "number"
+            },
+            {
+              "id": "failure_reason",
+              "name": "failure_reason",
+              "value": "={{ $(\"Normalize Rollback Context\").first().json.failure_reason }}",
+              "type": "string"
+            },
+            {
+              "id": "deploy_execution_id",
+              "name": "deploy_execution_id",
+              "value": "={{ $execution.id }}",
+              "type": "string"
+            }
+          ]
         }
       }
-    ],
-    "versionMetadata": {
-      "name": "v1.0.1 Rollback snapshot_id fix",
-      "description": "Publish Proj 01 Sub-WF 2 returning persisted snapshot_id from Postgres during rollback"
     }
+  ],
+  "connections": {
+    "When Deploy Requested": {
+      "main": [
+        [
+          {
+            "node": "Create Pre-Update Snapshot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Pre-Update Snapshot": {
+      "main": [
+        [
+          {
+            "node": "Pin Digest & Snapshot in Postgres",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Normalize Rollback Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pin Digest & Snapshot in Postgres": {
+      "main": [
+        [
+          {
+            "node": "Deploy Target Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Deploy Target Digest": {
+      "main": [
+        [
+          {
+            "node": "Mark Verifying in Postgres",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Normalize Rollback Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Verifying in Postgres": {
+      "main": [
+        [
+          {
+            "node": "Poll Healthcheck Probe 1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Poll Healthcheck Probe 1": {
+      "main": [
+        [
+          {
+            "node": "Is Probe 1 Healthy?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Probe 1 Healthy?": {
+      "main": [
+        [
+          {
+            "node": "Record Deployed State",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wait Before Retry Probe",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Deployed State": {
+      "main": [
+        [
+          {
+            "node": "Notify Deploy Success",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify Deploy Success": {
+      "main": [
+        [
+          {
+            "node": "Return Deployed Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait Before Retry Probe": {
+      "main": [
+        [
+          {
+            "node": "Poll Healthcheck Probe 2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Poll Healthcheck Probe 2": {
+      "main": [
+        [
+          {
+            "node": "Is Probe 2 Healthy?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Probe 2 Healthy?": {
+      "main": [
+        [
+          {
+            "node": "Record Deployed State",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Normalize Rollback Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Rollback Context": {
+      "main": [
+        [
+          {
+            "node": "Mark Rolling Back in Postgres",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Rolling Back in Postgres": {
+      "main": [
+        [
+          {
+            "node": "Invoke Auto Rollback (Sub-WF 3)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Invoke Auto Rollback (Sub-WF 3)": {
+      "main": [
+        [
+          {
+            "node": "Return Rolled Back Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": true,
+    "errorWorkflow": "__SUB3_WORKFLOW_ID__"
+  },
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
+  },
+  "nodeGroups": [
+    {
+      "id": "9f1c9d08-c5f1-4e2d-8b6a-1d7cbbdee332",
+      "name": "Pin & Deploy Target",
+      "nodeIds": [
+        "0d4ffc20-b1d5-4f65-988d-0bacbc50dec2",
+        "53cf4f0b-4034-4daf-95b8-94989e743e43"
+      ],
+      "description": "Pins current sha256 digest and snapshot ID in Postgres, then deploys target image digest"
+    },
+    {
+      "id": "504d78d3-ba72-4e8a-84d5-4489f9324054",
+      "name": "Healthcheck Probe 1",
+      "nodeIds": [
+        "0d24348d-5b06-4514-af19-e0e9b47fbbbd",
+        "edff163b-67d2-44b7-b7e6-4582824a08b7",
+        "4b7b9662-f0ca-4077-b48a-8a49ecbb7647"
+      ],
+      "description": "Marks deployment verifying and executes initial HTTP /health verification probe"
+    },
+    {
+      "id": "53a264d1-2438-4f99-a99b-7b27241f6c39",
+      "name": "Healthcheck Probe 2",
+      "nodeIds": [
+        "a3006a49-bc6b-48e5-ad70-14aeefd65b42",
+        "76742b21-db55-4f61-b532-bb6de9fe0e83",
+        "62fc8270-5620-447e-8c6b-749fcf86cbc6"
+      ],
+      "description": "Waits 2 seconds and executes retry HTTP /health verification probe before rollback"
+    },
+    {
+      "id": "596ddb6e-1c94-4166-bb84-d13e33ebb04f",
+      "name": "Finalize Healthy Deploy",
+      "nodeIds": [
+        "ed01c9a4-053c-4eee-be66-c695395d0c86",
+        "bfa155a7-0b7f-4cf7-9cdd-aaa273586082",
+        "91274605-7f49-42b9-a79f-ae4766cb676c"
+      ],
+      "description": "Atomically updates deployments and services_inventory in Postgres and notifies mock-sink"
+    },
+    {
+      "id": "0868493d-98c6-4321-a816-48d198161006",
+      "name": "Auto Rollback Execution",
+      "nodeIds": [
+        "9d8fcaba-3c7a-4c23-8f3a-b861a2f56d04",
+        "c017db31-4e07-40e0-b4b1-4b270794a67c",
+        "f5eca77d-288a-4077-9229-3c8839ea5dfe",
+        "e9899dcd-d8f8-4f9b-a9c6-29991f64cef2"
+      ],
+      "description": "Marks rolling_back and invokes Sub-WF 3 to capture logs and restore pinned sha256 digest"
+    }
+  ],
+  "pinData": null,
+  "sourceWorkflowId": null,
+  "tags": [
+    {
+      "name": "docker-safe-updater"
+    },
+    {
+      "name": "subworkflow"
+    }
+  ],
+  "versionMetadata": {
+    "name": "v1.0.1 Rollback snapshot_id fix",
+    "description": "Publish Proj 01 Sub-WF 2 returning persisted snapshot_id from Postgres during rollback"
   }
-]
+}
