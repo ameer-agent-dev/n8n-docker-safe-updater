@@ -1,0 +1,11 @@
+flowchart TD
+    A["Maintenance Schedule or Webhook"] --> B["Load Fleet in Dependency Order"]
+    B --> C["Compare Image Digests, Release Notes, and OSV.dev CVEs"]
+    C --> D{"Risk Classification"}
+    D -->|Low Risk Patch| E["Snapshot State and Deploy Pinned Digest"]
+    D -->|Major Version or Breaking Notes| F["Pause for Human Approval"]
+    F -->|Approved| E
+    F -->|Rejected| G["Record Aborted Update"]
+    E --> H{"Post-Deploy Health Probes"}
+    H -->|Healthy| I["Mark Deployment Succeeded"]
+    H -->|Failed or Crash Loop| J["Roll Back to Pinned Digest and Collect Logs"]

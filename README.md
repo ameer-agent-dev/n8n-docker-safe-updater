@@ -20,19 +20,15 @@ This n8n workflow suite updates Docker services in dependency order instead of r
 
 ## How It Works
 
-```mermaid
-flowchart TD
-    A["Maintenance Schedule or Webhook"] --> B["Load Fleet in Dependency Order"]
-    B --> C["Compare Image Digests, Release Notes, and OSV.dev CVEs"]
-    C --> D{"Risk Classification"}
-    D -->|"Low Risk Patch"| E["Snapshot State and Deploy Pinned Digest"]
-    D -->|"Major Version or Breaking Notes"| F["Pause for Human Approval"]
-    F -->|"Approved"| E
-    F -->|"Rejected"| G["Record Aborted Update"]
-    E --> H{"Post-Deploy Health Probes"}
-    H -->|"Healthy"| I["Mark Deployment Succeeded"]
-    H -->|"Failed or Crash Loop"| J["Roll Back to Pinned Digest and Collect Logs"]
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/architecture-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/architecture-light.svg">
+    <img alt="Architecture Diagram" src="docs/architecture-light.svg" width="100%">
+  </picture>
+</p>
+
+*Source: [docs/architecture.mmd](docs/architecture.mmd)*
 
 - **Digest and CVE screening:** Checks each service for a new OCI digest, parses release notes for breaking-change keywords, and queries OSV.dev for known vulnerabilities before pulling anything.
 - **Human gate for risky changes:** Major semver bumps, high-severity CVEs, or migration warnings pause in an n8n Wait state until an operator approves or rejects via webhook.
