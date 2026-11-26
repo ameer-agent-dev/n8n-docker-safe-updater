@@ -1,0 +1,27 @@
+name: n8n-01-post-watchtower-docker-updater
+
+services:
+  proj01-target-runner:
+    build:
+      context: ./target-runner
+      dockerfile: Dockerfile
+    image: proj01-target-runner:1.0.0
+    container_name: proj01-target-runner
+    restart: unless-stopped
+    environment:
+      PORT: "8101"
+      TZ: ${TIMEZONE:-UTC}
+    ports:
+      - "${PROJ01_RUNNER_PORT:-8101}:8101"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8101/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    networks:
+      - n8n_shared_infra
+
+networks:
+  n8n_shared_infra:
+    external: true

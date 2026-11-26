@@ -1,0 +1,2353 @@
+[
+  {
+    "updatedAt": "2026-11-26T06:45:38.199Z",
+    "createdAt": "2026-11-26T06:43:55.068Z",
+    "id": "6wb9kfekXT1FQu4r",
+    "name": "Fleet Upgrade Coordinator",
+    "description": "Post-Watchtower Docker Fleet Upgrade Coordinator: enforces dependency order, idempotency, OSV CVE & changelog risk routing, HITL Wait gate, and safe patch deploy/rollback.",
+    "active": true,
+    "isArchived": false,
+    "nodes": [
+      {
+        "id": "0b27d7c8-af98-4647-ba39-944b7b50186f",
+        "name": "Webhook Run Fleet Upgrade",
+        "type": "n8n-nodes-base.webhook",
+        "typeVersion": 2.2,
+        "position": [
+          0,
+          848
+        ],
+        "parameters": {
+          "httpMethod": "POST",
+          "path": "p01/run",
+          "responseMode": "responseNode"
+        },
+        "webhookId": "262709a3-d2df-4b50-95fb-be86176d87cb"
+      },
+      {
+        "id": "1b60f400-d33d-4233-95d2-2ebb0729dd15",
+        "name": "Validate Run Request",
+        "type": "n8n-nodes-base.set",
+        "typeVersion": 3.4,
+        "position": [
+          272,
+          960
+        ],
+        "parameters": {
+          "mode": "manual",
+          "includeOtherFields": false,
+          "assignments": {
+            "assignments": [
+              {
+                "id": "valid",
+                "name": "valid",
+                "value": "={{ (() => { const b = $json.body || $json || {}; const svc = b.service_name; if (svc !== undefined && svc !== null && svc !== \"\" && (typeof svc !== \"string\" || !/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(svc.trim()))) return false; const key = b.idempotency_key; if (key !== undefined && key !== null && key !== \"\" && (typeof key !== \"string\" || key.trim().length > 160)) return false; return true; })() }}",
+                "type": "boolean"
+              },
+              {
+                "id": "validationError",
+                "name": "validationError",
+                "value": "={{ (() => { const b = $json.body || $json || {}; const svc = b.service_name; if (svc !== undefined && svc !== null && svc !== \"\" && (typeof svc !== \"string\" || !/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(svc.trim()))) return \"service_name must match ^[a-z0-9][a-z0-9_-]{0,63}$\"; const key = b.idempotency_key; if (key !== undefined && key !== null && key !== \"\" && (typeof key !== \"string\" || key.trim().length > 160)) return \"idempotency_key must be a string up to 160 chars\"; return \"\"; })() }}",
+                "type": "string"
+              },
+              {
+                "id": "service_name",
+                "name": "service_name",
+                "value": "={{ String(($json.body?.service_name ?? $json.service_name ?? \"\")).trim() }}",
+                "type": "string"
+              },
+              {
+                "id": "has_service_filter",
+                "name": "has_service_filter",
+                "value": "={{ Boolean(String(($json.body?.service_name ?? $json.service_name ?? \"\")).trim()) }}",
+                "type": "boolean"
+              },
+              {
+                "id": "idempotency_key",
+                "name": "idempotency_key",
+                "value": "={{ String(($json.body?.idempotency_key ?? $json.idempotency_key ?? \"\")).trim() || (\"manual-\" + $now.toFormat(\"yyyyMMdd-HHmmss\") + \"-\" + $execution.id) }}",
+                "type": "string"
+              },
+              {
+                "id": "run_id",
+                "name": "run_id",
+                "value": "={{ String(($json.body?.run_id ?? $json.run_id ?? \"\")).trim() || (\"run-\" + $execution.id) }}",
+                "type": "string"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "e33eddf5-753a-4e71-a1b4-323d0c7a4596",
+        "name": "Is Run Request Valid?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          496,
+          960
+        ],
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict"
+            },
+            "conditions": [
+              {
+                "leftValue": "={{ $json.valid ? \"valid\" : \"invalid\" }}",
+                "operator": {
+                  "type": "string",
+                  "operation": "equals"
+                },
+                "rightValue": "valid"
+              }
+            ],
+            "combinator": "and"
+          }
+        }
+      },
+      {
+        "id": "99825a56-fc69-437b-accc-426bad70d877",
+        "name": "Load Ordered Fleet Services",
+        "type": "n8n-nodes-base.postgres",
+        "typeVersion": 2.8,
+        "position": [
+          752,
+          752
+        ],
+        "parameters": {
+          "operation": "executeQuery",
+          "query": "SELECT id, service_name, compose_project, dependency_order, registry_type, image_repo, current_tag, target_tag, current_digest, github_repo, osv_ecosystem, osv_package, osv_version, healthcheck_url, runner_base_url, snapshot_required, auto_deploy_patches, estimated_downtime_cost_usd FROM proj01_docker.services_inventory WHERE enabled = TRUE AND ($1 = '' OR service_name = $1) ORDER BY dependency_order ASC, id ASC;",
+          "options": {
+            "queryReplacement": "={{ [$(\"Validate Run Request\").first().json.service_name] }}"
+          }
+        },
+        "credentials": {
+          "postgres": {
+            "id": "cred_shared_postgres_01",
+            "name": "Shared Local Postgres"
+          }
+        },
+        "alwaysOutputData": true,
+        "onError": "continueErrorOutput"
+      },
+      {
+        "id": "ec74faa4-1b05-4916-ad42-789c1768dd45",
+        "name": "Found Matching Services?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          976,
+          672
+        ],
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict"
+            },
+            "conditions": [
+              {
+                "leftValue": "={{ $json.service_name ? \"found\" : \"missing\" }}",
+                "operator": {
+                  "type": "string",
+                  "operation": "equals"
+                },
+                "rightValue": "found"
+              }
+            ],
+            "combinator": "and"
+          }
+        }
+      },
+      {
+        "id": "78427083-d9b0-4887-9009-01f2e30cbfd3",
+        "name": "Reserve Idempotent Deployment",
+        "type": "n8n-nodes-base.postgres",
+        "typeVersion": 2.8,
+        "position": [
+          1200,
+          576
+        ],
+        "parameters": {
+          "operation": "executeQuery",
+          "query": "WITH ins AS (INSERT INTO proj01_docker.container_deployments (idempotency_key, run_id, service_name, image_repo, from_tag, to_tag, pinned_digest, status, n8n_execution_id) VALUES ($1, $2, $3, $4, $5, $6, $7, 'queued', $8) ON CONFLICT (idempotency_key) DO NOTHING RETURNING id AS deployment_id, idempotency_key, run_id, service_name, image_repo, from_tag, to_tag, pinned_digest, status) SELECT ins.*, inv.dependency_order, inv.registry_type, inv.github_repo, inv.osv_ecosystem, inv.osv_package, inv.osv_version, inv.healthcheck_url, inv.runner_base_url, inv.snapshot_required FROM ins JOIN proj01_docker.services_inventory inv ON inv.service_name = ins.service_name;",
+          "options": {
+            "queryReplacement": "={{ [$(\"Validate Run Request\").first().json.has_service_filter ? $(\"Validate Run Request\").first().json.idempotency_key : ($(\"Validate Run Request\").first().json.idempotency_key + \"::\" + $json.service_name), $(\"Validate Run Request\").first().json.run_id, $json.service_name, $json.image_repo, $json.current_tag, $json.target_tag, $json.current_digest, $execution.id] }}"
+          }
+        },
+        "credentials": {
+          "postgres": {
+            "id": "cred_shared_postgres_01",
+            "name": "Shared Local Postgres"
+          }
+        },
+        "alwaysOutputData": true,
+        "onError": "continueErrorOutput"
+      },
+      {
+        "id": "66402128-54af-4fbb-9812-a6053f7ae442",
+        "name": "Is New Deployment?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          1424,
+          432
+        ],
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict"
+            },
+            "conditions": [
+              {
+                "leftValue": "={{ $json.deployment_id ? \"new\" : \"duplicate\" }}",
+                "operator": {
+                  "type": "string",
+                  "operation": "equals"
+                },
+                "rightValue": "new"
+              }
+            ],
+            "combinator": "and"
+          }
+        }
+      },
+      {
+        "id": "55f411a7-8916-4032-bfb5-cfe5b2bc6f31",
+        "name": "Analyze Digest & OSV CVEs (Sub-WF 1)",
+        "type": "n8n-nodes-base.executeWorkflow",
+        "typeVersion": 1.4,
+        "position": [
+          1808,
+          320
+        ],
+        "parameters": {
+          "source": "database",
+          "workflowId": {
+            "__rl": true,
+            "mode": "id",
+            "value": "4ZysJtA2yzZ6dmu8"
+          },
+          "mode": "each",
+          "workflowInputs": {
+            "mappingMode": "defineBelow",
+            "value": {
+              "deployment_id": "={{ Number($json.deployment_id) }}",
+              "service_name": "={{ $json.service_name }}",
+              "registry_type": "={{ $json.registry_type }}",
+              "image_repo": "={{ $json.image_repo }}",
+              "current_tag": "={{ $json.from_tag }}",
+              "target_tag": "={{ $json.to_tag }}",
+              "current_digest": "={{ $json.pinned_digest }}",
+              "github_repo": "={{ $json.github_repo || $json.image_repo }}",
+              "osv_ecosystem": "={{ $json.osv_ecosystem }}",
+              "osv_package": "={{ $json.osv_package }}",
+              "osv_version": "={{ $json.osv_version }}",
+              "runner_base_url": "={{ $json.runner_base_url }}"
+            },
+            "schema": [
+              {
+                "id": "deployment_id",
+                "displayName": "deployment_id",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "number"
+              },
+              {
+                "id": "service_name",
+                "displayName": "service_name",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "registry_type",
+                "displayName": "registry_type",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "image_repo",
+                "displayName": "image_repo",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "current_tag",
+                "displayName": "current_tag",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "target_tag",
+                "displayName": "target_tag",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "current_digest",
+                "displayName": "current_digest",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "github_repo",
+                "displayName": "github_repo",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "osv_ecosystem",
+                "displayName": "osv_ecosystem",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "osv_package",
+                "displayName": "osv_package",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "osv_version",
+                "displayName": "osv_version",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "runner_base_url",
+                "displayName": "runner_base_url",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              }
+            ]
+          },
+          "options": {
+            "waitForSubWorkflow": true
+          }
+        },
+        "onError": "continueErrorOutput"
+      },
+      {
+        "id": "1754802b-1505-4802-a105-fcf97e080b7d",
+        "name": "Route By Risk Tier",
+        "type": "n8n-nodes-base.switch",
+        "typeVersion": 3.2,
+        "position": [
+          2176,
+          224
+        ],
+        "parameters": {
+          "mode": "rules",
+          "rules": {
+            "values": [
+              {
+                "renameOutput": true,
+                "outputKey": "SAFE_PATCH",
+                "conditions": {
+                  "options": {
+                    "caseSensitive": true,
+                    "leftValue": "",
+                    "typeValidation": "strict"
+                  },
+                  "conditions": [
+                    {
+                      "leftValue": "={{ $json.risk_tier }}",
+                      "operator": {
+                        "type": "string",
+                        "operation": "equals"
+                      },
+                      "rightValue": "SAFE_PATCH"
+                    }
+                  ],
+                  "combinator": "and"
+                }
+              },
+              {
+                "renameOutput": true,
+                "outputKey": "UP_TO_DATE",
+                "conditions": {
+                  "options": {
+                    "caseSensitive": true,
+                    "leftValue": "",
+                    "typeValidation": "strict"
+                  },
+                  "conditions": [
+                    {
+                      "leftValue": "={{ $json.risk_tier }}",
+                      "operator": {
+                        "type": "string",
+                        "operation": "equals"
+                      },
+                      "rightValue": "UP_TO_DATE"
+                    }
+                  ],
+                  "combinator": "and"
+                }
+              }
+            ]
+          },
+          "options": {
+            "fallbackOutput": "extra",
+            "renameFallbackOutput": "HITL_REQUIRED"
+          }
+        }
+      },
+      {
+        "id": "4b4a9cf1-6ecf-4c27-8959-21100cd10ed6",
+        "name": "Deploy & Verify Safe Patch (Sub-WF 2)",
+        "type": "n8n-nodes-base.executeWorkflow",
+        "typeVersion": 1.4,
+        "position": [
+          2560,
+          48
+        ],
+        "parameters": {
+          "source": "database",
+          "workflowId": {
+            "__rl": true,
+            "mode": "id",
+            "value": "xLRCgjFjLOl22oB6"
+          },
+          "mode": "each",
+          "workflowInputs": {
+            "mappingMode": "defineBelow",
+            "value": {
+              "deployment_id": "={{ Number($json.deployment_id) }}",
+              "idempotency_key": "={{ $(\"Reserve Idempotent Deployment\").all().find(i => i.json.service_name === $json.service_name)?.json.idempotency_key || $(\"Reserve Idempotent Deployment\").first().json.idempotency_key }}",
+              "service_name": "={{ $json.service_name }}",
+              "image_repo": "={{ $(\"Reserve Idempotent Deployment\").all().find(i => i.json.service_name === $json.service_name)?.json.image_repo || $(\"Load Ordered Fleet Services\").first().json.image_repo }}",
+              "from_tag": "={{ $(\"Reserve Idempotent Deployment\").all().find(i => i.json.service_name === $json.service_name)?.json.from_tag || $(\"Load Ordered Fleet Services\").first().json.current_tag }}",
+              "to_tag": "={{ $(\"Reserve Idempotent Deployment\").all().find(i => i.json.service_name === $json.service_name)?.json.to_tag || $(\"Load Ordered Fleet Services\").first().json.target_tag }}",
+              "pinned_digest": "={{ $json.current_digest }}",
+              "target_digest": "={{ $json.target_digest }}",
+              "healthcheck_url": "={{ $(\"Reserve Idempotent Deployment\").all().find(i => i.json.service_name === $json.service_name)?.json.healthcheck_url || $(\"Load Ordered Fleet Services\").first().json.healthcheck_url }}",
+              "runner_base_url": "={{ $(\"Reserve Idempotent Deployment\").all().find(i => i.json.service_name === $json.service_name)?.json.runner_base_url || $(\"Load Ordered Fleet Services\").first().json.runner_base_url }}",
+              "snapshot_required": "={{ Boolean($(\"Reserve Idempotent Deployment\").all().find(i => i.json.service_name === $json.service_name)?.json.snapshot_required ?? true) }}"
+            },
+            "schema": [
+              {
+                "id": "deployment_id",
+                "displayName": "deployment_id",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "number"
+              },
+              {
+                "id": "idempotency_key",
+                "displayName": "idempotency_key",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "service_name",
+                "displayName": "service_name",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "image_repo",
+                "displayName": "image_repo",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "from_tag",
+                "displayName": "from_tag",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "to_tag",
+                "displayName": "to_tag",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "pinned_digest",
+                "displayName": "pinned_digest",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "target_digest",
+                "displayName": "target_digest",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "healthcheck_url",
+                "displayName": "healthcheck_url",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "runner_base_url",
+                "displayName": "runner_base_url",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "snapshot_required",
+                "displayName": "snapshot_required",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "boolean"
+              }
+            ]
+          },
+          "options": {
+            "waitForSubWorkflow": true
+          }
+        },
+        "onError": "continueErrorOutput"
+      },
+      {
+        "id": "883423a3-60b7-40cc-8ebc-0e8e859172b6",
+        "name": "Respond Deploy Outcome",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.5,
+        "position": [
+          2928,
+          0
+        ],
+        "parameters": {
+          "respondWith": "json",
+          "responseBody": "={{ ({ ok: !$json.rolled_back, status: $json.status, rolled_back: Boolean($json.rolled_back), deployment_id: $json.deployment_id, idempotency_key: $(\"Reserve Idempotent Deployment\").first().json.idempotency_key, service_name: $json.service_name, dependency_order: $(\"Load Ordered Fleet Services\").first().json.dependency_order, risk_tier: $(\"Analyze Digest & OSV CVEs (Sub-WF 1)\").first().json.risk_tier, semver_bump: $(\"Analyze Digest & OSV CVEs (Sub-WF 1)\").first().json.semver_bump, cve_count: $(\"Analyze Digest & OSV CVEs (Sub-WF 1)\").first().json.cve_count, cve_ids: $(\"Analyze Digest & OSV CVEs (Sub-WF 1)\").first().json.cve_ids, osv_queried: $(\"Analyze Digest & OSV CVEs (Sub-WF 1)\").first().json.osv_queried, active_digest: $json.active_digest, active_tag: $json.active_tag, snapshot_id: $json.snapshot_id, snapshot_restored: Boolean($json.snapshot_restored), healthcheck_attempts: $json.healthcheck_attempts, incident_id: $json.incident_id || null, log_line_count: $json.log_line_count || 0, failure_reason: $json.failure_reason || null, execution_id: $execution.id, diff_execution_id: $(\"Analyze Digest & OSV CVEs (Sub-WF 1)\").first().json.diff_execution_id, deploy_execution_id: $json.deploy_execution_id }) }}",
+          "options": {
+            "responseCode": "={{ $json.rolled_back ? 502 : 200 }}"
+          }
+        },
+        "executeOnce": true
+      },
+      {
+        "id": "2b8adb12-7471-4016-ae7d-278618203186",
+        "name": "Mark Up To Date",
+        "type": "n8n-nodes-base.postgres",
+        "typeVersion": 2.8,
+        "position": [
+          2448,
+          368
+        ],
+        "parameters": {
+          "operation": "executeQuery",
+          "query": "UPDATE proj01_docker.container_deployments SET status = 'up_to_date', active_digest = pinned_digest, updated_at = NOW() WHERE id = $1 RETURNING id AS deployment_id, service_name, status, active_digest;",
+          "options": {
+            "queryReplacement": "={{ [Number($json.deployment_id)] }}"
+          }
+        },
+        "credentials": {
+          "postgres": {
+            "id": "cred_shared_postgres_01",
+            "name": "Shared Local Postgres"
+          }
+        }
+      },
+      {
+        "id": "c496feb6-7489-474e-9c68-9877256f4e58",
+        "name": "Respond 200 Up To Date",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.5,
+        "position": [
+          2672,
+          368
+        ],
+        "parameters": {
+          "respondWith": "json",
+          "responseBody": "={{ ({ ok: true, status: \"up_to_date\", deployment_id: $json.deployment_id, service_name: $json.service_name, active_digest: $json.active_digest, execution_id: $execution.id }) }}",
+          "options": {
+            "responseCode": 200
+          }
+        },
+        "executeOnce": true
+      },
+      {
+        "id": "48f0fdf3-2424-4d7c-8953-e4d0b243bcb5",
+        "name": "Save HITL Wait State",
+        "type": "n8n-nodes-base.postgres",
+        "typeVersion": 2.8,
+        "position": [
+          2448,
+          656
+        ],
+        "parameters": {
+          "operation": "executeQuery",
+          "query": "UPDATE proj01_docker.container_deployments SET status = 'awaiting_approval', hitl_resume_url = $1, updated_at = NOW() WHERE id = $2 RETURNING id AS deployment_id, idempotency_key, service_name, risk_tier, semver_bump, breaking_detected, cve_count, cve_ids, hitl_resume_url, status;",
+          "options": {
+            "queryReplacement": "={{ [$execution.resumeUrl, Number($(\"Analyze Digest & OSV CVEs (Sub-WF 1)\").first().json.deployment_id)] }}"
+          }
+        },
+        "credentials": {
+          "postgres": {
+            "id": "cred_shared_postgres_01",
+            "name": "Shared Local Postgres"
+          }
+        }
+      },
+      {
+        "id": "0e2e895c-c964-46e9-9f0b-b2c96e70ff51",
+        "name": "Notify HITL Gate",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [
+          2672,
+          656
+        ],
+        "parameters": {
+          "method": "POST",
+          "url": "={{ ($env.SHARED_MOCK_SINK_URL || \"http://mock-sink:8091\") + \"/webhook/p01\" }}",
+          "sendBody": true,
+          "contentType": "json",
+          "specifyBody": "json",
+          "jsonBody": "={{ ({ event: \"hitl_approval_required\", severity: \"warning\", deployment_id: $(\"Save HITL Wait State\").first().json.deployment_id, idempotency_key: $(\"Save HITL Wait State\").first().json.idempotency_key, service_name: $(\"Save HITL Wait State\").first().json.service_name, from_tag: $(\"Load Ordered Fleet Services\").first().json.current_tag, to_tag: $(\"Load Ordered Fleet Services\").first().json.target_tag, risk_tier: $(\"Analyze Digest & OSV CVEs (Sub-WF 1)\").first().json.risk_tier, semver_bump: $(\"Analyze Digest & OSV CVEs (Sub-WF 1)\").first().json.semver_bump, breaking_detected: $(\"Analyze Digest & OSV CVEs (Sub-WF 1)\").first().json.breaking_detected, breaking_matches: $(\"Analyze Digest & OSV CVEs (Sub-WF 1)\").first().json.breaking_matches, cve_count: $(\"Analyze Digest & OSV CVEs (Sub-WF 1)\").first().json.cve_count, cve_ids: $(\"Analyze Digest & OSV CVEs (Sub-WF 1)\").first().json.cve_ids, release_notes_excerpt: $(\"Analyze Digest & OSV CVEs (Sub-WF 1)\").first().json.release_notes_excerpt, resume_url: $execution.resumeUrl, approve_webhook: \"/webhook/p01/approve\", telegram_inline_keyboard: [[{ text: \"Approve Deploy\", callback_data: \"approve:\" + String($(\"Save HITL Wait State\").first().json.deployment_id) }, { text: \"Reject Deploy\", callback_data: \"reject:\" + String($(\"Save HITL Wait State\").first().json.deployment_id) }]], execution_id: $execution.id, timestamp: $now.toISO() }) }}",
+          "options": {
+            "timeout": 5000
+          }
+        },
+        "retryOnFail": true,
+        "maxTries": 2,
+        "waitBetweenTries": 500,
+        "onError": "continueRegularOutput"
+      },
+      {
+        "id": "2f815006-efa7-4a55-ac6a-2b7038f4396c",
+        "name": "Respond 202 Awaiting HITL",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.5,
+        "position": [
+          2896,
+          656
+        ],
+        "parameters": {
+          "respondWith": "json",
+          "responseBody": "={{ ({ ok: true, status: \"awaiting_approval\", deployment_id: $(\"Save HITL Wait State\").first().json.deployment_id, idempotency_key: $(\"Save HITL Wait State\").first().json.idempotency_key, service_name: $(\"Save HITL Wait State\").first().json.service_name, risk_tier: $(\"Analyze Digest & OSV CVEs (Sub-WF 1)\").first().json.risk_tier, semver_bump: $(\"Analyze Digest & OSV CVEs (Sub-WF 1)\").first().json.semver_bump, breaking_detected: $(\"Analyze Digest & OSV CVEs (Sub-WF 1)\").first().json.breaking_detected, cve_count: $(\"Analyze Digest & OSV CVEs (Sub-WF 1)\").first().json.cve_count, cve_ids: $(\"Analyze Digest & OSV CVEs (Sub-WF 1)\").first().json.cve_ids, resume_url: $execution.resumeUrl, approve_webhook: \"/webhook/p01/approve\", execution_id: $execution.id, diff_execution_id: $(\"Analyze Digest & OSV CVEs (Sub-WF 1)\").first().json.diff_execution_id }) }}",
+          "options": {
+            "responseCode": 202
+          }
+        },
+        "executeOnce": true
+      },
+      {
+        "id": "ea2c31d5-8737-4b2d-a5d9-f204e7b03b92",
+        "name": "Wait for HITL Approval",
+        "type": "n8n-nodes-base.wait",
+        "typeVersion": 1.1,
+        "position": [
+          3120,
+          656
+        ],
+        "parameters": {
+          "resume": "webhook",
+          "httpMethod": "POST",
+          "responseMode": "onReceived",
+          "responseCode": 200
+        },
+        "webhookId": "7298d4bd-c1d8-4988-b53c-c1705c4c9803"
+      },
+      {
+        "id": "0d183c9f-46e4-43cd-8563-3c73b2f75de7",
+        "name": "Is HITL Approved?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          3344,
+          656
+        ],
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": false,
+              "leftValue": "",
+              "typeValidation": "strict"
+            },
+            "conditions": [
+              {
+                "leftValue": "={{ String($json.body?.decision ?? $json.decision ?? \"reject\").trim().toLowerCase() }}",
+                "operator": {
+                  "type": "string",
+                  "operation": "equals"
+                },
+                "rightValue": "approve"
+              }
+            ],
+            "combinator": "and"
+          }
+        }
+      },
+      {
+        "id": "b7f5820b-adb3-4c86-8b61-e0c452eae2e9",
+        "name": "Record HITL Approval",
+        "type": "n8n-nodes-base.postgres",
+        "typeVersion": 2.8,
+        "position": [
+          3568,
+          560
+        ],
+        "parameters": {
+          "operation": "executeQuery",
+          "query": "UPDATE proj01_docker.container_deployments SET status = 'approved', hitl_decision = 'approve', hitl_decided_by = $1, hitl_decided_at = NOW(), updated_at = NOW() WHERE id = $2 RETURNING id AS deployment_id, idempotency_key, service_name, status;",
+          "options": {
+            "queryReplacement": "={{ [String($(\"Wait for HITL Approval\").first().json.body?.decided_by ?? $(\"Wait for HITL Approval\").first().json.decided_by ?? \"operator\"), Number($(\"Save HITL Wait State\").first().json.deployment_id)] }}"
+          }
+        },
+        "credentials": {
+          "postgres": {
+            "id": "cred_shared_postgres_01",
+            "name": "Shared Local Postgres"
+          }
+        }
+      },
+      {
+        "id": "e926e08c-e881-421d-baee-09676a7dba8f",
+        "name": "Deploy Approved Release (Sub-WF 2)",
+        "type": "n8n-nodes-base.executeWorkflow",
+        "typeVersion": 1.4,
+        "position": [
+          3792,
+          560
+        ],
+        "parameters": {
+          "source": "database",
+          "workflowId": {
+            "__rl": true,
+            "mode": "id",
+            "value": "xLRCgjFjLOl22oB6"
+          },
+          "mode": "once",
+          "workflowInputs": {
+            "mappingMode": "defineBelow",
+            "value": {
+              "deployment_id": "={{ Number($(\"Save HITL Wait State\").first().json.deployment_id) }}",
+              "idempotency_key": "={{ $(\"Save HITL Wait State\").first().json.idempotency_key }}",
+              "service_name": "={{ $(\"Save HITL Wait State\").first().json.service_name }}",
+              "image_repo": "={{ $(\"Load Ordered Fleet Services\").first().json.image_repo }}",
+              "from_tag": "={{ $(\"Load Ordered Fleet Services\").first().json.current_tag }}",
+              "to_tag": "={{ $(\"Load Ordered Fleet Services\").first().json.target_tag }}",
+              "pinned_digest": "={{ $(\"Analyze Digest & OSV CVEs (Sub-WF 1)\").first().json.current_digest }}",
+              "target_digest": "={{ $(\"Analyze Digest & OSV CVEs (Sub-WF 1)\").first().json.target_digest }}",
+              "healthcheck_url": "={{ $(\"Load Ordered Fleet Services\").first().json.healthcheck_url }}",
+              "runner_base_url": "={{ $(\"Load Ordered Fleet Services\").first().json.runner_base_url }}",
+              "snapshot_required": "={{ Boolean($(\"Load Ordered Fleet Services\").first().json.snapshot_required) }}"
+            },
+            "schema": [
+              {
+                "id": "deployment_id",
+                "displayName": "deployment_id",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "number"
+              },
+              {
+                "id": "idempotency_key",
+                "displayName": "idempotency_key",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "service_name",
+                "displayName": "service_name",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "image_repo",
+                "displayName": "image_repo",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "from_tag",
+                "displayName": "from_tag",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "to_tag",
+                "displayName": "to_tag",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "pinned_digest",
+                "displayName": "pinned_digest",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "target_digest",
+                "displayName": "target_digest",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "healthcheck_url",
+                "displayName": "healthcheck_url",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "runner_base_url",
+                "displayName": "runner_base_url",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "snapshot_required",
+                "displayName": "snapshot_required",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "boolean"
+              }
+            ]
+          },
+          "options": {
+            "waitForSubWorkflow": true
+          }
+        }
+      },
+      {
+        "id": "af8b0a32-c7d2-4a9c-93f2-6b5083d3c4f4",
+        "name": "Record HITL Rejection",
+        "type": "n8n-nodes-base.postgres",
+        "typeVersion": 2.8,
+        "position": [
+          3568,
+          752
+        ],
+        "parameters": {
+          "operation": "executeQuery",
+          "query": "UPDATE proj01_docker.container_deployments SET status = 'rejected', hitl_decision = 'reject', hitl_decided_by = $1, hitl_decided_at = NOW(), active_digest = pinned_digest, updated_at = NOW() WHERE id = $2 RETURNING id AS deployment_id, idempotency_key, service_name, status, pinned_digest;",
+          "options": {
+            "queryReplacement": "={{ [String($(\"Wait for HITL Approval\").first().json.body?.decided_by ?? $(\"Wait for HITL Approval\").first().json.decided_by ?? \"operator\"), Number($(\"Save HITL Wait State\").first().json.deployment_id)] }}"
+          }
+        },
+        "credentials": {
+          "postgres": {
+            "id": "cred_shared_postgres_01",
+            "name": "Shared Local Postgres"
+          }
+        }
+      },
+      {
+        "id": "22fd7a14-4835-4196-90cd-848eb4a79a9f",
+        "name": "Notify HITL Rejection",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [
+          3792,
+          752
+        ],
+        "parameters": {
+          "method": "POST",
+          "url": "={{ ($env.SHARED_MOCK_SINK_URL || \"http://mock-sink:8091\") + \"/webhook/p01\" }}",
+          "sendBody": true,
+          "contentType": "json",
+          "specifyBody": "json",
+          "jsonBody": "={{ ({ event: \"hitl_rejected\", severity: \"info\", deployment_id: $(\"Record HITL Rejection\").first().json.deployment_id, idempotency_key: $(\"Record HITL Rejection\").first().json.idempotency_key, service_name: $(\"Record HITL Rejection\").first().json.service_name, status: \"rejected\", pinned_digest_preserved: $(\"Record HITL Rejection\").first().json.pinned_digest, container_mutated: false, decided_by: String($(\"Wait for HITL Approval\").first().json.body?.decided_by ?? $(\"Wait for HITL Approval\").first().json.decided_by ?? \"operator\"), reason: String($(\"Wait for HITL Approval\").first().json.body?.reason ?? $(\"Wait for HITL Approval\").first().json.reason ?? \"Rejected by operator\"), execution_id: $execution.id, timestamp: $now.toISO() }) }}",
+          "options": {
+            "timeout": 5000
+          }
+        },
+        "retryOnFail": true,
+        "maxTries": 2,
+        "waitBetweenTries": 500,
+        "onError": "continueRegularOutput"
+      },
+      {
+        "id": "ac1fc856-4344-404a-b9b5-bd7201af83cf",
+        "name": "Fetch Existing Deployment",
+        "type": "n8n-nodes-base.postgres",
+        "typeVersion": 2.8,
+        "position": [
+          1696,
+          768
+        ],
+        "parameters": {
+          "operation": "executeQuery",
+          "query": "SELECT id AS deployment_id, idempotency_key, service_name, status, risk_tier, active_digest, n8n_execution_id FROM proj01_docker.container_deployments WHERE idempotency_key = $1 LIMIT 1;",
+          "options": {
+            "queryReplacement": "={{ [$(\"Validate Run Request\").first().json.has_service_filter ? $(\"Validate Run Request\").first().json.idempotency_key : ($(\"Validate Run Request\").first().json.idempotency_key + \"::\" + $(\"Load Ordered Fleet Services\").first().json.service_name)] }}"
+          }
+        },
+        "credentials": {
+          "postgres": {
+            "id": "cred_shared_postgres_01",
+            "name": "Shared Local Postgres"
+          }
+        },
+        "executeOnce": true,
+        "alwaysOutputData": true
+      },
+      {
+        "id": "94154647-1dbb-4c47-befd-fd3b405ecadd",
+        "name": "Respond 200 Duplicate Ignored",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.5,
+        "position": [
+          1920,
+          768
+        ],
+        "parameters": {
+          "respondWith": "json",
+          "responseBody": "={{ ({ ok: true, status: \"duplicate_ignored\", idempotent: true, idempotency_key: $(\"Fetch Existing Deployment\").first().json.idempotency_key || $(\"Validate Run Request\").first().json.idempotency_key, existing_deployment_id: $(\"Fetch Existing Deployment\").first().json.deployment_id || null, existing_status: $(\"Fetch Existing Deployment\").first().json.status || \"unknown\", existing_risk_tier: $(\"Fetch Existing Deployment\").first().json.risk_tier || \"unknown\", execution_id: $execution.id }) }}",
+          "options": {
+            "responseCode": 200
+          }
+        },
+        "executeOnce": true
+      },
+      {
+        "id": "75db4f3d-a783-4cc6-85f6-c0b47d48a74b",
+        "name": "Respond 404 Service Not Found",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.5,
+        "position": [
+          1200,
+          864
+        ],
+        "parameters": {
+          "respondWith": "json",
+          "responseBody": "={{ ({ ok: false, error: \"not_found\", message: \"No enabled service matched: \" + ($(\"Validate Run Request\").first().json.service_name || \"(all)\"), execution_id: $execution.id }) }}",
+          "options": {
+            "responseCode": 404
+          }
+        },
+        "executeOnce": true
+      },
+      {
+        "id": "a94a8b5c-5542-41f4-a811-744f68fd14a5",
+        "name": "Respond 400 Invalid Run",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.5,
+        "position": [
+          752,
+          944
+        ],
+        "parameters": {
+          "respondWith": "json",
+          "responseBody": "={{ ({ ok: false, error: \"validation_error\", message: $(\"Validate Run Request\").first().json.validationError || \"Invalid request payload\", required_schema: { service_name: \"optional string matching ^[a-z0-9][a-z0-9_-]{0,63}$\", idempotency_key: \"optional string <= 160 chars\", run_id: \"optional string\" }, execution_id: $execution.id }) }}",
+          "options": {
+            "responseCode": 400
+          }
+        }
+      },
+      {
+        "id": "ffd2ab75-06a1-4aa4-9c0f-67e3d71fb3f2",
+        "name": "Respond 500 Run Error",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.5,
+        "position": [
+          2928,
+          864
+        ],
+        "parameters": {
+          "respondWith": "json",
+          "responseBody": "={{ ({ ok: false, error: \"internal_error\", message: String($json.message || $json.error?.message || \"Unexpected orchestrator failure\"), execution_id: $execution.id }) }}",
+          "options": {
+            "responseCode": 500
+          }
+        },
+        "executeOnce": true
+      },
+      {
+        "id": "07faed5b-46cc-45fc-a5d0-29936a634f9e",
+        "name": "Webhook HITL Approve or Reject",
+        "type": "n8n-nodes-base.webhook",
+        "typeVersion": 2.2,
+        "position": [
+          0,
+          1264
+        ],
+        "parameters": {
+          "httpMethod": "POST",
+          "path": "p01/approve",
+          "responseMode": "responseNode"
+        },
+        "webhookId": "6b03c489-f82d-428c-ab95-c272b3cb62a4"
+      },
+      {
+        "id": "c3ba30ea-80e4-4115-a6af-d08f1c77d396",
+        "name": "Validate Approval Request",
+        "type": "n8n-nodes-base.set",
+        "typeVersion": 3.4,
+        "position": [
+          272,
+          1376
+        ],
+        "parameters": {
+          "mode": "manual",
+          "includeOtherFields": false,
+          "assignments": {
+            "assignments": [
+              {
+                "id": "decision",
+                "name": "decision",
+                "value": "={{ String(($json.body?.decision ?? $json.decision ?? \"\")).trim().toLowerCase() }}",
+                "type": "string"
+              },
+              {
+                "id": "deployment_id",
+                "name": "deployment_id",
+                "value": "={{ Number($json.body?.deployment_id ?? $json.deployment_id ?? 0) || 0 }}",
+                "type": "number"
+              },
+              {
+                "id": "idempotency_key",
+                "name": "idempotency_key",
+                "value": "={{ String(($json.body?.idempotency_key ?? $json.idempotency_key ?? \"\")).trim() }}",
+                "type": "string"
+              },
+              {
+                "id": "decided_by",
+                "name": "decided_by",
+                "value": "={{ String(($json.body?.decided_by ?? $json.decided_by ?? \"operator\")).trim() || \"operator\" }}",
+                "type": "string"
+              },
+              {
+                "id": "reason",
+                "name": "reason",
+                "value": "={{ String(($json.body?.reason ?? $json.reason ?? \"\")).trim() }}",
+                "type": "string"
+              },
+              {
+                "id": "valid",
+                "name": "valid",
+                "value": "={{ (() => { const b = $json.body || $json || {}; const dec = String(b.decision ?? \"\").trim().toLowerCase(); const depId = Number(b.deployment_id ?? 0) || 0; const key = String(b.idempotency_key ?? \"\").trim(); return (dec === \"approve\" || dec === \"reject\") && (depId > 0 || key.length > 0); })() }}",
+                "type": "boolean"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "a85bffd0-0823-4489-8688-22aa7be20a12",
+        "name": "Is Approval Valid?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          496,
+          1376
+        ],
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict"
+            },
+            "conditions": [
+              {
+                "leftValue": "={{ $json.valid ? \"valid\" : \"invalid\" }}",
+                "operator": {
+                  "type": "string",
+                  "operation": "equals"
+                },
+                "rightValue": "valid"
+              }
+            ],
+            "combinator": "and"
+          }
+        }
+      },
+      {
+        "id": "111b603d-864b-47ac-bc71-95060627e425",
+        "name": "Lookup Pending Deployment",
+        "type": "n8n-nodes-base.postgres",
+        "typeVersion": 2.8,
+        "position": [
+          800,
+          1696
+        ],
+        "parameters": {
+          "operation": "executeQuery",
+          "query": "SELECT id AS deployment_id, idempotency_key, service_name, status, hitl_resume_url, pinned_digest FROM proj01_docker.container_deployments WHERE ($1 > 0 AND id = $1) OR ($2 <> '' AND idempotency_key = $2) ORDER BY id DESC LIMIT 1;",
+          "options": {
+            "queryReplacement": "={{ [Number($(\"Validate Approval Request\").first().json.deployment_id || 0), $(\"Validate Approval Request\").first().json.idempotency_key || \"\"] }}"
+          }
+        },
+        "credentials": {
+          "postgres": {
+            "id": "cred_shared_postgres_01",
+            "name": "Shared Local Postgres"
+          }
+        },
+        "alwaysOutputData": true,
+        "onError": "continueErrorOutput"
+      },
+      {
+        "id": "826f3459-1866-43d0-b398-e2d49a1c95e8",
+        "name": "Check Deployment Approval State",
+        "type": "n8n-nodes-base.switch",
+        "typeVersion": 3.2,
+        "position": [
+          1024,
+          1504
+        ],
+        "parameters": {
+          "mode": "rules",
+          "rules": {
+            "values": [
+              {
+                "renameOutput": true,
+                "outputKey": "CanResume",
+                "conditions": {
+                  "options": {
+                    "caseSensitive": true,
+                    "leftValue": "",
+                    "typeValidation": "strict"
+                  },
+                  "conditions": [
+                    {
+                      "leftValue": "={{ ($json.deployment_id && $json.status === \"awaiting_approval\" && $json.hitl_resume_url) ? \"ready\" : \"no\" }}",
+                      "operator": {
+                        "type": "string",
+                        "operation": "equals"
+                      },
+                      "rightValue": "ready"
+                    }
+                  ],
+                  "combinator": "and"
+                }
+              },
+              {
+                "renameOutput": true,
+                "outputKey": "NotFound",
+                "conditions": {
+                  "options": {
+                    "caseSensitive": true,
+                    "leftValue": "",
+                    "typeValidation": "strict"
+                  },
+                  "conditions": [
+                    {
+                      "leftValue": "={{ $json.deployment_id ? \"exists\" : \"missing\" }}",
+                      "operator": {
+                        "type": "string",
+                        "operation": "equals"
+                      },
+                      "rightValue": "missing"
+                    }
+                  ],
+                  "combinator": "and"
+                }
+              }
+            ]
+          },
+          "options": {
+            "fallbackOutput": "extra",
+            "renameFallbackOutput": "Conflict"
+          }
+        }
+      },
+      {
+        "id": "b5863bb3-26a0-4f72-b229-2488a5ae769a",
+        "name": "Resume Paused Wait Execution",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [
+          1248,
+          1328
+        ],
+        "parameters": {
+          "method": "POST",
+          "url": "={{ String($(\"Lookup Pending Deployment\").first().json.hitl_resume_url).replace(\"http://localhost:5678\", \"http://127.0.0.1:5678\") }}",
+          "sendBody": true,
+          "contentType": "json",
+          "specifyBody": "json",
+          "jsonBody": "={{ ({ decision: $(\"Validate Approval Request\").first().json.decision, decided_by: $(\"Validate Approval Request\").first().json.decided_by, reason: $(\"Validate Approval Request\").first().json.reason, deployment_id: $(\"Lookup Pending Deployment\").first().json.deployment_id }) }}",
+          "options": {
+            "timeout": 8000
+          }
+        },
+        "retryOnFail": true,
+        "maxTries": 2,
+        "waitBetweenTries": 500,
+        "onError": "continueErrorOutput"
+      },
+      {
+        "id": "d7318449-ec28-4c42-ad5e-303e31de5071",
+        "name": "Respond 200 HITL Resumed",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.5,
+        "position": [
+          1472,
+          1280
+        ],
+        "parameters": {
+          "respondWith": "json",
+          "responseBody": "={{ ({ ok: true, resumed: true, deployment_id: $(\"Lookup Pending Deployment\").first().json.deployment_id, idempotency_key: $(\"Lookup Pending Deployment\").first().json.idempotency_key, service_name: $(\"Lookup Pending Deployment\").first().json.service_name, decision: $(\"Validate Approval Request\").first().json.decision, decided_by: $(\"Validate Approval Request\").first().json.decided_by, resume_url: $(\"Lookup Pending Deployment\").first().json.hitl_resume_url, execution_id: $execution.id }) }}",
+          "options": {
+            "responseCode": 200
+          }
+        }
+      },
+      {
+        "id": "5c4e4fea-baf1-4070-a929-b09b980e9bad",
+        "name": "Respond 404 Deployment Missing",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.5,
+        "position": [
+          1248,
+          1520
+        ],
+        "parameters": {
+          "respondWith": "json",
+          "responseBody": "={{ ({ ok: false, error: \"not_found\", message: \"No deployment matched deployment_id or idempotency_key\", execution_id: $execution.id }) }}",
+          "options": {
+            "responseCode": 404
+          }
+        }
+      },
+      {
+        "id": "819fce37-4f3c-43b1-ac0e-ddf3c93bf723",
+        "name": "Respond 409 Not Awaiting Approval",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.5,
+        "position": [
+          1248,
+          1712
+        ],
+        "parameters": {
+          "respondWith": "json",
+          "responseBody": "={{ ({ ok: false, error: \"conflict\", message: \"Deployment is not in awaiting_approval state\", deployment_id: $(\"Lookup Pending Deployment\").first().json.deployment_id, current_status: $(\"Lookup Pending Deployment\").first().json.status, execution_id: $execution.id }) }}",
+          "options": {
+            "responseCode": 409
+          }
+        }
+      },
+      {
+        "id": "ffc8eee2-c8a3-42e3-b4d3-b3b3a48f8a3d",
+        "name": "Respond 400 Invalid Approval",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.5,
+        "position": [
+          912,
+          1360
+        ],
+        "parameters": {
+          "respondWith": "json",
+          "responseBody": "={{ ({ ok: false, error: \"validation_error\", message: \"Provide decision (approve|reject) and either deployment_id or idempotency_key\", execution_id: $execution.id }) }}",
+          "options": {
+            "responseCode": 400
+          }
+        }
+      },
+      {
+        "id": "82e70207-fa32-4390-9ed1-73334fd7e4f6",
+        "name": "Respond 500 Approval Error",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.5,
+        "position": [
+          1472,
+          1808
+        ],
+        "parameters": {
+          "respondWith": "json",
+          "responseBody": "={{ ({ ok: false, error: \"internal_error\", message: String($json.message || $json.error?.message || \"Failed to resume HITL gate\"), execution_id: $execution.id }) }}",
+          "options": {
+            "responseCode": 500
+          }
+        },
+        "executeOnce": true
+      },
+      {
+        "id": "7f1fd75b-1299-46ad-baf9-8ded27e15f57",
+        "name": "Daily Fleet Maintenance Window",
+        "type": "n8n-nodes-base.scheduleTrigger",
+        "typeVersion": 1.4,
+        "position": [
+          0,
+          1584
+        ],
+        "parameters": {
+          "rule": {
+            "interval": [
+              {
+                "field": "days",
+                "daysInterval": 1,
+                "triggerAtHour": 3,
+                "triggerAtMinute": 0
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "765ae5cc-a66e-4612-9609-39f8a84eea12",
+        "name": "Load Scheduled Fleet",
+        "type": "n8n-nodes-base.postgres",
+        "typeVersion": 2.8,
+        "position": [
+          272,
+          1792
+        ],
+        "parameters": {
+          "operation": "executeQuery",
+          "query": "SELECT id, service_name, dependency_order, registry_type, image_repo, current_tag, target_tag, current_digest, github_repo, osv_ecosystem, osv_package, osv_version, healthcheck_url, runner_base_url, snapshot_required FROM proj01_docker.services_inventory WHERE enabled = TRUE ORDER BY dependency_order ASC, id ASC;"
+        },
+        "credentials": {
+          "postgres": {
+            "id": "cred_shared_postgres_01",
+            "name": "Shared Local Postgres"
+          }
+        }
+      },
+      {
+        "id": "fe4d47f7-6e26-4c38-980d-f458fd1243c1",
+        "name": "Reserve Scheduled Deployment",
+        "type": "n8n-nodes-base.postgres",
+        "typeVersion": 2.8,
+        "position": [
+          496,
+          1792
+        ],
+        "parameters": {
+          "operation": "executeQuery",
+          "query": "WITH ins AS (INSERT INTO proj01_docker.container_deployments (idempotency_key, run_id, service_name, image_repo, from_tag, to_tag, pinned_digest, status, n8n_execution_id) VALUES ($1, $2, $3, $4, $5, $6, $7, 'queued', $8) ON CONFLICT (idempotency_key) DO NOTHING RETURNING id AS deployment_id, idempotency_key, service_name, image_repo, from_tag, to_tag, pinned_digest) SELECT ins.*, inv.registry_type, inv.github_repo, inv.osv_ecosystem, inv.osv_package, inv.osv_version, inv.healthcheck_url, inv.runner_base_url, inv.snapshot_required FROM ins JOIN proj01_docker.services_inventory inv ON inv.service_name = ins.service_name;",
+          "options": {
+            "queryReplacement": "={{ [\"sched-\" + $now.toFormat(\"yyyy-MM-dd\") + \"::\" + $json.service_name, \"sched-\" + $execution.id, $json.service_name, $json.image_repo, $json.current_tag, $json.target_tag, $json.current_digest, $execution.id] }}"
+          }
+        },
+        "credentials": {
+          "postgres": {
+            "id": "cred_shared_postgres_01",
+            "name": "Shared Local Postgres"
+          }
+        }
+      },
+      {
+        "id": "2b353130-e817-4051-9b79-fc0966800ffb",
+        "name": "Analyze Scheduled Service (Sub-WF 1)",
+        "type": "n8n-nodes-base.executeWorkflow",
+        "typeVersion": 1.4,
+        "position": [
+          720,
+          1792
+        ],
+        "parameters": {
+          "source": "database",
+          "workflowId": {
+            "__rl": true,
+            "mode": "id",
+            "value": "4ZysJtA2yzZ6dmu8"
+          },
+          "mode": "each",
+          "workflowInputs": {
+            "mappingMode": "defineBelow",
+            "value": {
+              "deployment_id": "={{ Number($json.deployment_id) }}",
+              "service_name": "={{ $json.service_name }}",
+              "registry_type": "={{ $json.registry_type }}",
+              "image_repo": "={{ $json.image_repo }}",
+              "current_tag": "={{ $json.from_tag }}",
+              "target_tag": "={{ $json.to_tag }}",
+              "current_digest": "={{ $json.pinned_digest }}",
+              "github_repo": "={{ $json.github_repo || $json.image_repo }}",
+              "osv_ecosystem": "={{ $json.osv_ecosystem }}",
+              "osv_package": "={{ $json.osv_package }}",
+              "osv_version": "={{ $json.osv_version }}",
+              "runner_base_url": "={{ $json.runner_base_url }}"
+            },
+            "schema": [
+              {
+                "id": "deployment_id",
+                "displayName": "deployment_id",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "number"
+              },
+              {
+                "id": "service_name",
+                "displayName": "service_name",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "registry_type",
+                "displayName": "registry_type",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "image_repo",
+                "displayName": "image_repo",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "current_tag",
+                "displayName": "current_tag",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "target_tag",
+                "displayName": "target_tag",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "current_digest",
+                "displayName": "current_digest",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "github_repo",
+                "displayName": "github_repo",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "osv_ecosystem",
+                "displayName": "osv_ecosystem",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "osv_package",
+                "displayName": "osv_package",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "osv_version",
+                "displayName": "osv_version",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "runner_base_url",
+                "displayName": "runner_base_url",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              }
+            ]
+          },
+          "options": {
+            "waitForSubWorkflow": true
+          }
+        }
+      },
+      {
+        "id": "4ed01786-acd9-48c0-a8a8-6f6b9e457df6",
+        "name": "Is Scheduled Safe Patch?",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          944,
+          1792
+        ],
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict"
+            },
+            "conditions": [
+              {
+                "leftValue": "={{ $json.risk_tier }}",
+                "operator": {
+                  "type": "string",
+                  "operation": "equals"
+                },
+                "rightValue": "SAFE_PATCH"
+              }
+            ],
+            "combinator": "and"
+          }
+        }
+      },
+      {
+        "id": "fdd40587-6b0b-4340-a470-6aa32b49b50b",
+        "name": "Deploy Scheduled Patch (Sub-WF 2)",
+        "type": "n8n-nodes-base.executeWorkflow",
+        "typeVersion": 1.4,
+        "position": [
+          1168,
+          1696
+        ],
+        "parameters": {
+          "source": "database",
+          "workflowId": {
+            "__rl": true,
+            "mode": "id",
+            "value": "xLRCgjFjLOl22oB6"
+          },
+          "mode": "each",
+          "workflowInputs": {
+            "mappingMode": "defineBelow",
+            "value": {
+              "deployment_id": "={{ Number($json.deployment_id) }}",
+              "idempotency_key": "={{ $(\"Reserve Scheduled Deployment\").all().find(i => i.json.service_name === $json.service_name)?.json.idempotency_key || $(\"Reserve Scheduled Deployment\").first().json.idempotency_key }}",
+              "service_name": "={{ $json.service_name }}",
+              "image_repo": "={{ $(\"Reserve Scheduled Deployment\").all().find(i => i.json.service_name === $json.service_name)?.json.image_repo || $(\"Load Scheduled Fleet\").first().json.image_repo }}",
+              "from_tag": "={{ $(\"Reserve Scheduled Deployment\").all().find(i => i.json.service_name === $json.service_name)?.json.from_tag || $(\"Load Scheduled Fleet\").first().json.current_tag }}",
+              "to_tag": "={{ $(\"Reserve Scheduled Deployment\").all().find(i => i.json.service_name === $json.service_name)?.json.to_tag || $(\"Load Scheduled Fleet\").first().json.target_tag }}",
+              "pinned_digest": "={{ $json.current_digest }}",
+              "target_digest": "={{ $json.target_digest }}",
+              "healthcheck_url": "={{ $(\"Reserve Scheduled Deployment\").all().find(i => i.json.service_name === $json.service_name)?.json.healthcheck_url || $(\"Load Scheduled Fleet\").first().json.healthcheck_url }}",
+              "runner_base_url": "={{ $(\"Reserve Scheduled Deployment\").all().find(i => i.json.service_name === $json.service_name)?.json.runner_base_url || $(\"Load Scheduled Fleet\").first().json.runner_base_url }}",
+              "snapshot_required": "={{ Boolean($(\"Reserve Scheduled Deployment\").all().find(i => i.json.service_name === $json.service_name)?.json.snapshot_required ?? true) }}"
+            },
+            "schema": [
+              {
+                "id": "deployment_id",
+                "displayName": "deployment_id",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "number"
+              },
+              {
+                "id": "idempotency_key",
+                "displayName": "idempotency_key",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "service_name",
+                "displayName": "service_name",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "image_repo",
+                "displayName": "image_repo",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "from_tag",
+                "displayName": "from_tag",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "to_tag",
+                "displayName": "to_tag",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "pinned_digest",
+                "displayName": "pinned_digest",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "target_digest",
+                "displayName": "target_digest",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "healthcheck_url",
+                "displayName": "healthcheck_url",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "runner_base_url",
+                "displayName": "runner_base_url",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "snapshot_required",
+                "displayName": "snapshot_required",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "boolean"
+              }
+            ]
+          },
+          "options": {
+            "waitForSubWorkflow": true
+          }
+        }
+      },
+      {
+        "id": "ba789e7f-7d7e-4501-950c-ffb4c71fefe2",
+        "name": "Notify Scheduled Review Required",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [
+          1168,
+          1888
+        ],
+        "parameters": {
+          "method": "POST",
+          "url": "={{ ($env.SHARED_MOCK_SINK_URL || \"http://mock-sink:8091\") + \"/webhook/p01\" }}",
+          "sendBody": true,
+          "contentType": "json",
+          "specifyBody": "json",
+          "jsonBody": "={{ ({ event: \"scheduled_manual_review_required\", deployment_id: $json.deployment_id, service_name: $json.service_name, risk_tier: $json.risk_tier, cve_count: $json.cve_count, breaking_detected: $json.breaking_detected, timestamp: $now.toISO() }) }}",
+          "options": {
+            "timeout": 5000
+          }
+        },
+        "retryOnFail": true,
+        "maxTries": 2,
+        "waitBetweenTries": 500,
+        "onError": "continueRegularOutput"
+      }
+    ],
+    "connections": {
+      "Webhook Run Fleet Upgrade": {
+        "main": [
+          [
+            {
+              "node": "Validate Run Request",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Validate Run Request": {
+        "main": [
+          [
+            {
+              "node": "Is Run Request Valid?",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Is Run Request Valid?": {
+        "main": [
+          [
+            {
+              "node": "Load Ordered Fleet Services",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Respond 400 Invalid Run",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Load Ordered Fleet Services": {
+        "main": [
+          [
+            {
+              "node": "Found Matching Services?",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Respond 500 Run Error",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Found Matching Services?": {
+        "main": [
+          [
+            {
+              "node": "Reserve Idempotent Deployment",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Respond 404 Service Not Found",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Reserve Idempotent Deployment": {
+        "main": [
+          [
+            {
+              "node": "Is New Deployment?",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Respond 500 Run Error",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Is New Deployment?": {
+        "main": [
+          [
+            {
+              "node": "Analyze Digest & OSV CVEs (Sub-WF 1)",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Fetch Existing Deployment",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Analyze Digest & OSV CVEs (Sub-WF 1)": {
+        "main": [
+          [
+            {
+              "node": "Route By Risk Tier",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Respond 500 Run Error",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Route By Risk Tier": {
+        "main": [
+          [
+            {
+              "node": "Deploy & Verify Safe Patch (Sub-WF 2)",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Mark Up To Date",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Save HITL Wait State",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Deploy & Verify Safe Patch (Sub-WF 2)": {
+        "main": [
+          [
+            {
+              "node": "Respond Deploy Outcome",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Respond 500 Run Error",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Mark Up To Date": {
+        "main": [
+          [
+            {
+              "node": "Respond 200 Up To Date",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Save HITL Wait State": {
+        "main": [
+          [
+            {
+              "node": "Notify HITL Gate",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Notify HITL Gate": {
+        "main": [
+          [
+            {
+              "node": "Respond 202 Awaiting HITL",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Respond 202 Awaiting HITL": {
+        "main": [
+          [
+            {
+              "node": "Wait for HITL Approval",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Wait for HITL Approval": {
+        "main": [
+          [
+            {
+              "node": "Is HITL Approved?",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Is HITL Approved?": {
+        "main": [
+          [
+            {
+              "node": "Record HITL Approval",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Record HITL Rejection",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Record HITL Approval": {
+        "main": [
+          [
+            {
+              "node": "Deploy Approved Release (Sub-WF 2)",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Record HITL Rejection": {
+        "main": [
+          [
+            {
+              "node": "Notify HITL Rejection",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Fetch Existing Deployment": {
+        "main": [
+          [
+            {
+              "node": "Respond 200 Duplicate Ignored",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Webhook HITL Approve or Reject": {
+        "main": [
+          [
+            {
+              "node": "Validate Approval Request",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Validate Approval Request": {
+        "main": [
+          [
+            {
+              "node": "Is Approval Valid?",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Is Approval Valid?": {
+        "main": [
+          [
+            {
+              "node": "Lookup Pending Deployment",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Respond 400 Invalid Approval",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Lookup Pending Deployment": {
+        "main": [
+          [
+            {
+              "node": "Check Deployment Approval State",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Respond 500 Approval Error",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Check Deployment Approval State": {
+        "main": [
+          [
+            {
+              "node": "Resume Paused Wait Execution",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Respond 404 Deployment Missing",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Respond 409 Not Awaiting Approval",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Resume Paused Wait Execution": {
+        "main": [
+          [
+            {
+              "node": "Respond 200 HITL Resumed",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Respond 500 Approval Error",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Daily Fleet Maintenance Window": {
+        "main": [
+          [
+            {
+              "node": "Load Scheduled Fleet",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Load Scheduled Fleet": {
+        "main": [
+          [
+            {
+              "node": "Reserve Scheduled Deployment",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Reserve Scheduled Deployment": {
+        "main": [
+          [
+            {
+              "node": "Analyze Scheduled Service (Sub-WF 1)",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Analyze Scheduled Service (Sub-WF 1)": {
+        "main": [
+          [
+            {
+              "node": "Is Scheduled Safe Patch?",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Is Scheduled Safe Patch?": {
+        "main": [
+          [
+            {
+              "node": "Deploy Scheduled Patch (Sub-WF 2)",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Notify Scheduled Review Required",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "settings": {
+      "executionOrder": "v1",
+      "availableInMCP": true,
+      "errorWorkflow": "FCnF9eODxRJ1g3W8"
+    },
+    "staticData": {
+      "node:Daily Fleet Maintenance Window": {
+        "recurrenceRules": [
+          null
+        ],
+        "recurrenceRuleSignatures": [
+          null
+        ]
+      }
+    },
+    "meta": {
+      "aiBuilderAssisted": true,
+      "builderVariant": "mcp"
+    },
+    "nodeGroups": [
+      {
+        "id": "253ddc18-c121-4d2a-9da1-d5bf0b1ce670",
+        "name": "Run Validation Gate",
+        "nodeIds": [
+          "1b60f400-d33d-4233-95d2-2ebb0729dd15",
+          "e33eddf5-753a-4e71-a1b4-323d0c7a4596"
+        ],
+        "description": "Validates /webhook/p01/run payload and routes invalid requests to HTTP 400"
+      },
+      {
+        "id": "7d2f8374-7096-4900-a596-122447ebb67c",
+        "name": "Duplicate Idempotency Response",
+        "nodeIds": [
+          "ac1fc856-4344-404a-b9b5-bd7201af83cf",
+          "94154647-1dbb-4c47-befd-fd3b405ecadd"
+        ],
+        "description": "Fetches existing row after ON CONFLICT DO NOTHING and returns 200 duplicate_ignored"
+      },
+      {
+        "id": "5c2e3a64-1b9a-49fb-a7c9-8c7e283e329a",
+        "name": "HITL Pause & Resume Gate",
+        "nodeIds": [
+          "48f0fdf3-2424-4d7c-8953-e4d0b243bcb5",
+          "0e2e895c-c964-46e9-9f0b-b2c96e70ff51",
+          "2f815006-efa7-4a55-ac6a-2b7038f4396c",
+          "ea2c31d5-8737-4b2d-a5d9-f204e7b03b92",
+          "0d183c9f-46e4-43cd-8563-3c73b2f75de7",
+          "b7f5820b-adb3-4c86-8b61-e0c452eae2e9",
+          "e926e08c-e881-421d-baee-09676a7dba8f",
+          "af8b0a32-c7d2-4a9c-93f2-6b5083d3c4f4",
+          "22fd7a14-4835-4196-90cd-848eb4a79a9f"
+        ],
+        "description": "Persists resumeUrl, alerts mock-sink, returns 202, pauses at Wait, then approves or rejects"
+      },
+      {
+        "id": "dc0de26b-83cc-4dc3-a6d0-168ea7e1c64a",
+        "name": "Up-To-Date Short Circuit",
+        "nodeIds": [
+          "2b8adb12-7471-4016-ae7d-278618203186",
+          "c496feb6-7489-474e-9c68-9877256f4e58"
+        ],
+        "description": "Marks unchanged image digest as up_to_date and returns HTTP 200"
+      },
+      {
+        "id": "15612a57-8c48-4e31-ac71-31889a9b743f",
+        "name": "HITL Approval Intake",
+        "nodeIds": [
+          "c3ba30ea-80e4-4115-a6af-d08f1c77d396",
+          "a85bffd0-0823-4489-8688-22aa7be20a12"
+        ],
+        "description": "Validates /webhook/p01/approve decision payload and routes invalid input to HTTP 400"
+      },
+      {
+        "id": "621cbec8-1f37-448e-9b72-58b55bba66f7",
+        "name": "HITL Resume Dispatcher",
+        "nodeIds": [
+          "111b603d-864b-47ac-bc71-95060627e425",
+          "826f3459-1866-43d0-b398-e2d49a1c95e8",
+          "b5863bb3-26a0-4f72-b229-2488a5ae769a",
+          "d7318449-ec28-4c42-ad5e-303e31de5071",
+          "5c4e4fea-baf1-4070-a929-b09b980e9bad",
+          "819fce37-4f3c-43b1-ac0e-ddf3c93bf723",
+          "82e70207-fa32-4390-9ed1-73334fd7e4f6"
+        ],
+        "description": "Looks up pending deployment, routes 404/409/500, or forwards decision to paused Wait resumeUrl"
+      },
+      {
+        "id": "b9313f7a-8d56-4241-9f08-0a4bb4ddb88b",
+        "name": "Scheduled Fleet Maintenance",
+        "nodeIds": [
+          "765ae5cc-a66e-4612-9609-39f8a84eea12",
+          "fe4d47f7-6e26-4c38-980d-f458fd1243c1",
+          "2b353130-e817-4051-9b79-fc0966800ffb",
+          "4ed01786-acd9-48c0-a8a8-6f6b9e457df6",
+          "fdd40587-6b0b-4340-a470-6aa32b49b50b",
+          "ba789e7f-7d7e-4501-950c-ffb4c71fefe2"
+        ],
+        "description": "Daily 03:00 UTC maintenance run deploying safe patches and alerting on high-risk releases"
+      }
+    ],
+    "pinData": null,
+    "versionId": "884de59a-33bb-46e8-ba2d-615fe6c0f61c",
+    "activeVersionId": "884de59a-33bb-46e8-ba2d-615fe6c0f61c",
+    "versionCounter": 2,
+    "triggerCount": 3,
+    "sourceWorkflowId": null,
+    "tags": [
+      {
+        "updatedAt": "2026-11-26T04:00:15.452Z",
+        "createdAt": "2026-11-26T04:00:15.452Z",
+        "id": "yLnZLrMPRMlXCUvq",
+        "name": "proj01-docker"
+      },
+      {
+        "updatedAt": "2026-11-26T06:45:38.169Z",
+        "createdAt": "2026-11-26T06:45:38.169Z",
+        "id": "abAJemiiMhRhEBAb",
+        "name": "orchestrator"
+      }
+    ],
+    "shared": [
+      {
+        "updatedAt": "2026-11-26T06:43:55.068Z",
+        "createdAt": "2026-11-26T06:43:55.068Z",
+        "role": "workflow:owner",
+        "workflowId": "6wb9kfekXT1FQu4r",
+        "projectId": "xijPJHRZH6z7wTq3",
+        "project": {
+          "updatedAt": "2026-11-26T02:47:41.107Z",
+          "createdAt": "2026-11-26T02:19:55.645Z",
+          "id": "xijPJHRZH6z7wTq3",
+          "name": "ameer hamza <ameerhamza.ec+10@gmail.com>",
+          "type": "personal",
+          "icon": null,
+          "description": null,
+          "customTelemetryTags": [],
+          "creatorId": "8820c1ff-f529-4ec8-8c96-81b320d0ac54"
+        }
+      }
+    ],
+    "versionMetadata": {
+      "name": "v1.0.0 Production",
+      "description": "Publish Proj 01 Parent Fleet Upgrade Coordinator"
+    }
+  }
+]

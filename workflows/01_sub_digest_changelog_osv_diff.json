@@ -1,0 +1,484 @@
+[
+  {
+    "updatedAt": "2026-11-26T04:08:44.182Z",
+    "createdAt": "2026-11-26T03:50:09.529Z",
+    "id": "4ZysJtA2yzZ6dmu8",
+    "name": "Digest Changelog OSV Diff",
+    "description": "Compares running sha256 digest against remote Registry v2 manifest, fetches release notes, queries live OSV.dev API for CVEs, and writes deterministic risk tier to proj01_docker.container_deployments.",
+    "active": true,
+    "isArchived": false,
+    "nodes": [
+      {
+        "id": "30aca3f0-a04c-4222-b6d5-8c6679df104e",
+        "name": "When Diff Requested",
+        "type": "n8n-nodes-base.executeWorkflowTrigger",
+        "typeVersion": 1.3,
+        "position": [
+          0,
+          0
+        ],
+        "parameters": {
+          "inputSource": "workflowInputs",
+          "workflowInputs": {
+            "values": [
+              {
+                "name": "deployment_id",
+                "type": "number"
+              },
+              {
+                "name": "service_name",
+                "type": "string"
+              },
+              {
+                "name": "registry_type",
+                "type": "string"
+              },
+              {
+                "name": "image_repo",
+                "type": "string"
+              },
+              {
+                "name": "current_tag",
+                "type": "string"
+              },
+              {
+                "name": "target_tag",
+                "type": "string"
+              },
+              {
+                "name": "current_digest",
+                "type": "string"
+              },
+              {
+                "name": "github_repo",
+                "type": "string"
+              },
+              {
+                "name": "osv_ecosystem",
+                "type": "string"
+              },
+              {
+                "name": "osv_package",
+                "type": "string"
+              },
+              {
+                "name": "osv_version",
+                "type": "string"
+              },
+              {
+                "name": "runner_base_url",
+                "type": "string"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "435ef7b8-9af3-487d-b5df-1dea0e225844",
+        "name": "Mark Analyzing in Postgres",
+        "type": "n8n-nodes-base.postgres",
+        "typeVersion": 2.8,
+        "position": [
+          272,
+          128
+        ],
+        "parameters": {
+          "operation": "executeQuery",
+          "query": "UPDATE proj01_docker.container_deployments SET status = 'analyzing', updated_at = NOW() WHERE id = $1 RETURNING id AS deployment_id, status;",
+          "options": {
+            "queryReplacement": "={{ [Number($(\"When Diff Requested\").first().json.deployment_id)] }}"
+          }
+        },
+        "credentials": {
+          "postgres": {
+            "id": "cred_shared_postgres_01",
+            "name": "Shared Local Postgres"
+          }
+        }
+      },
+      {
+        "id": "8cd87e11-62aa-403d-ad3c-b5d98fa058d6",
+        "name": "Fetch Remote Registry Manifest",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [
+          496,
+          128
+        ],
+        "parameters": {
+          "method": "GET",
+          "url": "={{ $(\"When Diff Requested\").first().json.registry_type === \"dockerhub\" ? (\"https://hub.docker.com/v2/repositories/\" + $(\"When Diff Requested\").first().json.image_repo + \"/tags/\" + encodeURIComponent($(\"When Diff Requested\").first().json.target_tag)) : (($(\"When Diff Requested\").first().json.runner_base_url || \"http://proj01-target-runner:8101\") + \"/registry/\" + $(\"When Diff Requested\").first().json.image_repo + \"/manifests/\" + encodeURIComponent($(\"When Diff Requested\").first().json.target_tag)) }}",
+          "options": {
+            "timeout": 8000
+          }
+        },
+        "retryOnFail": true,
+        "maxTries": 3,
+        "waitBetweenTries": 1000,
+        "onError": "continueRegularOutput"
+      },
+      {
+        "id": "8944918b-8fe1-4b68-be7c-6d7c3c9dca18",
+        "name": "Fetch Release Notes",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [
+          720,
+          128
+        ],
+        "parameters": {
+          "method": "GET",
+          "url": "={{ $(\"When Diff Requested\").first().json.registry_type === \"target_runner\" ? (($(\"When Diff Requested\").first().json.runner_base_url || \"http://proj01-target-runner:8101\") + \"/releases/\" + $(\"When Diff Requested\").first().json.image_repo + \"?from_tag=\" + encodeURIComponent($(\"When Diff Requested\").first().json.current_tag) + \"&to_tag=\" + encodeURIComponent($(\"When Diff Requested\").first().json.target_tag)) : (\"https://api.github.com/repos/\" + $(\"When Diff Requested\").first().json.github_repo + \"/releases/latest\") }}",
+          "sendHeaders": true,
+          "specifyHeaders": "keypair",
+          "headerParameters": {
+            "parameters": [
+              {
+                "name": "User-Agent",
+                "value": "n8n-01-post-watchtower-docker-updater"
+              },
+              {
+                "name": "Accept",
+                "value": "application/json"
+              }
+            ]
+          },
+          "options": {
+            "timeout": 8000
+          }
+        },
+        "retryOnFail": true,
+        "maxTries": 3,
+        "waitBetweenTries": 1000,
+        "onError": "continueRegularOutput"
+      },
+      {
+        "id": "efd6d4ea-5d37-4cee-a45d-7d936f6fdc16",
+        "name": "Query Live OSV.dev CVEs",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [
+          944,
+          128
+        ],
+        "parameters": {
+          "method": "POST",
+          "url": "https://api.osv.dev/v1/query",
+          "sendBody": true,
+          "contentType": "json",
+          "specifyBody": "json",
+          "jsonBody": "={{ ({ package: { name: $(\"When Diff Requested\").first().json.osv_package, ecosystem: $(\"When Diff Requested\").first().json.osv_ecosystem }, version: $(\"When Diff Requested\").first().json.osv_version }) }}",
+          "options": {
+            "timeout": 10000
+          }
+        },
+        "retryOnFail": true,
+        "maxTries": 3,
+        "waitBetweenTries": 1000,
+        "onError": "continueRegularOutput"
+      },
+      {
+        "id": "1a209c74-12d7-46a3-9644-0b26361d771c",
+        "name": "Classify Semver, Breaking & OSV Risk",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          800,
+          128
+        ],
+        "parameters": {
+          "mode": "runOnceForAllItems",
+          "language": "javaScript",
+          "jsCode": "const req = $(\"When Diff Requested\").first().json;\nconst manifest = $(\"Fetch Remote Registry Manifest\").first().json || {};\nconst release = $(\"Fetch Release Notes\").first().json || {};\nconst osv = $(\"Query Live OSV.dev CVEs\").first().json || {};\nfunction parseSemver(tag) {\n  const cleaned = String(tag || \"\").trim().replace(/^v/i, \"\").split(\"-\")[0];\n  const parts = cleaned.split(\".\").map((n) => parseInt(n, 10));\n  if (parts.length < 2 || parts.some((n) => Number.isNaN(n))) return null;\n  return { major: parts[0] || 0, minor: parts[1] || 0, patch: parts[2] || 0 };\n}\nconst curV = parseSemver(req.current_tag);\nconst tgtV = parseSemver(req.target_tag);\nlet semverBump = \"unknown\";\nif (curV && tgtV) {\n  if (tgtV.major > curV.major) semverBump = \"major\";\n  else if (tgtV.major === curV.major && tgtV.minor > curV.minor) semverBump = \"minor\";\n  else if (tgtV.major === curV.major && tgtV.minor === curV.minor && tgtV.patch > curV.patch) semverBump = \"patch\";\n  else semverBump = \"none\";\n}\nconst targetDigest = manifest.digest || (Array.isArray(manifest.images) && manifest.images[0] ? manifest.images[0].digest : \"\") || req.current_digest;\nconst digestChanged = Boolean(targetDigest && targetDigest !== req.current_digest);\nconst releaseText = [release.name || \"\", release.body || \"\"].join(\"\\n\").trim();\nconst breakingRegex = /\\b(BREAKING CHANGE|BREAKING|MIGRATION REQUIRED|MIGRATION|INCOMPATIBLE|DROP TABLE)\\b/gi;\nconst rawMatches = releaseText.match(breakingRegex) || [];\nconst breakingMatches = Array.from(new Set(rawMatches.map((m) => m.toUpperCase())));\nconst breakingDetected = breakingMatches.length > 0;\nconst vulns = Array.isArray(osv.vulns) ? osv.vulns : [];\nconst cveSet = new Set();\nfor (const v of vulns) {\n  const aliases = Array.isArray(v.aliases) ? v.aliases : [];\n  const cveAlias = aliases.find((a) => String(a).startsWith(\"CVE-\"));\n  if (cveAlias) cveSet.add(String(cveAlias));\n  else if (v.id) cveSet.add(String(v.id));\n}\nconst cveIds = Array.from(cveSet);\nconst cveCount = vulns.length;\nlet riskTier = \"SAFE_PATCH\";\nif (!digestChanged && semverBump === \"none\") {\n  riskTier = \"UP_TO_DATE\";\n} else if (semverBump === \"major\" || breakingDetected || cveCount > 0) {\n  riskTier = \"BREAKING_OR_CVE\";\n} else if (semverBump === \"minor\") {\n  riskTier = \"MINOR_REVIEW\";\n} else {\n  riskTier = \"SAFE_PATCH\";\n}\nreturn [{\n  json: {\n    deployment_id: Number(req.deployment_id),\n    service_name: req.service_name,\n    current_digest: req.current_digest,\n    target_digest: targetDigest,\n    digest_changed: digestChanged,\n    semver_bump: semverBump,\n    breaking_detected: breakingDetected,\n    breaking_matches: breakingMatches,\n    cve_count: cveCount,\n    cve_ids: cveIds,\n    cve_ids_json: JSON.stringify(cveIds),\n    risk_tier: riskTier,\n    release_notes_excerpt: releaseText.slice(0, 600),\n    osv_queried: true\n  }\n}];"
+        },
+        "notes": "Multi-source deterministic aggregator joining Trigger + Registry Manifest + Release Notes + live OSV.dev response (SKIP_OLLAMA)."
+      },
+      {
+        "id": "0eaa8ca3-4e5b-445a-935e-cb9abfe5dc3c",
+        "name": "Persist Diff & Risk Tier",
+        "type": "n8n-nodes-base.postgres",
+        "typeVersion": 2.8,
+        "position": [
+          1024,
+          128
+        ],
+        "parameters": {
+          "operation": "executeQuery",
+          "query": "UPDATE proj01_docker.container_deployments SET target_digest = $1, risk_tier = $2, semver_bump = $3, breaking_detected = $4, cve_count = $5, cve_ids = $6::jsonb, release_notes_excerpt = $7, updated_at = NOW() WHERE id = $8 RETURNING id AS deployment_id, target_digest, risk_tier, semver_bump, breaking_detected, cve_count;",
+          "options": {
+            "queryReplacement": "={{ [$(\"Classify Semver, Breaking & OSV Risk\").first().json.target_digest, $(\"Classify Semver, Breaking & OSV Risk\").first().json.risk_tier, $(\"Classify Semver, Breaking & OSV Risk\").first().json.semver_bump, $(\"Classify Semver, Breaking & OSV Risk\").first().json.breaking_detected, $(\"Classify Semver, Breaking & OSV Risk\").first().json.cve_count, $(\"Classify Semver, Breaking & OSV Risk\").first().json.cve_ids_json, $(\"Classify Semver, Breaking & OSV Risk\").first().json.release_notes_excerpt, $(\"Classify Semver, Breaking & OSV Risk\").first().json.deployment_id] }}"
+          }
+        },
+        "credentials": {
+          "postgres": {
+            "id": "cred_shared_postgres_01",
+            "name": "Shared Local Postgres"
+          }
+        }
+      },
+      {
+        "id": "d2046576-9a1e-464d-af27-afc51608e1fd",
+        "name": "Return Diff Analysis",
+        "type": "n8n-nodes-base.set",
+        "typeVersion": 3.4,
+        "position": [
+          1280,
+          0
+        ],
+        "parameters": {
+          "mode": "manual",
+          "includeOtherFields": false,
+          "assignments": {
+            "assignments": [
+              {
+                "id": "deployment_id",
+                "name": "deployment_id",
+                "value": "={{ $(\"Classify Semver, Breaking & OSV Risk\").first().json.deployment_id }}",
+                "type": "number"
+              },
+              {
+                "id": "service_name",
+                "name": "service_name",
+                "value": "={{ $(\"Classify Semver, Breaking & OSV Risk\").first().json.service_name }}",
+                "type": "string"
+              },
+              {
+                "id": "current_digest",
+                "name": "current_digest",
+                "value": "={{ $(\"Classify Semver, Breaking & OSV Risk\").first().json.current_digest }}",
+                "type": "string"
+              },
+              {
+                "id": "target_digest",
+                "name": "target_digest",
+                "value": "={{ $(\"Classify Semver, Breaking & OSV Risk\").first().json.target_digest }}",
+                "type": "string"
+              },
+              {
+                "id": "digest_changed",
+                "name": "digest_changed",
+                "value": "={{ $(\"Classify Semver, Breaking & OSV Risk\").first().json.digest_changed }}",
+                "type": "boolean"
+              },
+              {
+                "id": "semver_bump",
+                "name": "semver_bump",
+                "value": "={{ $(\"Classify Semver, Breaking & OSV Risk\").first().json.semver_bump }}",
+                "type": "string"
+              },
+              {
+                "id": "breaking_detected",
+                "name": "breaking_detected",
+                "value": "={{ $(\"Classify Semver, Breaking & OSV Risk\").first().json.breaking_detected }}",
+                "type": "boolean"
+              },
+              {
+                "id": "breaking_matches",
+                "name": "breaking_matches",
+                "value": "={{ $(\"Classify Semver, Breaking & OSV Risk\").first().json.breaking_matches }}",
+                "type": "array"
+              },
+              {
+                "id": "cve_count",
+                "name": "cve_count",
+                "value": "={{ $(\"Classify Semver, Breaking & OSV Risk\").first().json.cve_count }}",
+                "type": "number"
+              },
+              {
+                "id": "cve_ids",
+                "name": "cve_ids",
+                "value": "={{ $(\"Classify Semver, Breaking & OSV Risk\").first().json.cve_ids }}",
+                "type": "array"
+              },
+              {
+                "id": "risk_tier",
+                "name": "risk_tier",
+                "value": "={{ $(\"Classify Semver, Breaking & OSV Risk\").first().json.risk_tier }}",
+                "type": "string"
+              },
+              {
+                "id": "release_notes_excerpt",
+                "name": "release_notes_excerpt",
+                "value": "={{ $(\"Classify Semver, Breaking & OSV Risk\").first().json.release_notes_excerpt }}",
+                "type": "string"
+              },
+              {
+                "id": "osv_queried",
+                "name": "osv_queried",
+                "value": true,
+                "type": "boolean"
+              },
+              {
+                "id": "diff_execution_id",
+                "name": "diff_execution_id",
+                "value": "={{ $execution.id }}",
+                "type": "string"
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "connections": {
+      "When Diff Requested": {
+        "main": [
+          [
+            {
+              "node": "Mark Analyzing in Postgres",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Mark Analyzing in Postgres": {
+        "main": [
+          [
+            {
+              "node": "Fetch Remote Registry Manifest",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Fetch Remote Registry Manifest": {
+        "main": [
+          [
+            {
+              "node": "Fetch Release Notes",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Fetch Release Notes": {
+        "main": [
+          [
+            {
+              "node": "Query Live OSV.dev CVEs",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Query Live OSV.dev CVEs": {
+        "main": [
+          [
+            {
+              "node": "Classify Semver, Breaking & OSV Risk",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Classify Semver, Breaking & OSV Risk": {
+        "main": [
+          [
+            {
+              "node": "Persist Diff & Risk Tier",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Persist Diff & Risk Tier": {
+        "main": [
+          [
+            {
+              "node": "Return Diff Analysis",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "settings": {
+      "executionOrder": "v1",
+      "availableInMCP": true,
+      "errorWorkflow": "FCnF9eODxRJ1g3W8"
+    },
+    "staticData": null,
+    "meta": {
+      "aiBuilderAssisted": true,
+      "builderVariant": "mcp"
+    },
+    "nodeGroups": [
+      {
+        "id": "cb81c9cc-11d3-41e5-92b6-3a25fdedfb50",
+        "name": "Fetch Registry, Changelog & OSV",
+        "nodeIds": [
+          "435ef7b8-9af3-487d-b5df-1dea0e225844",
+          "8cd87e11-62aa-403d-ad3c-b5d98fa058d6",
+          "8944918b-8fe1-4b68-be7c-6d7c3c9dca18",
+          "efd6d4ea-5d37-4cee-a45d-7d936f6fdc16"
+        ],
+        "description": "Fetches remote sha256 manifest, release notes, and live OSV.dev vulnerability records"
+      },
+      {
+        "id": "9df3fffd-92f2-4931-bad4-f3fa94b80777",
+        "name": "Classify & Persist Risk",
+        "nodeIds": [
+          "1a209c74-12d7-46a3-9644-0b26361d771c",
+          "0eaa8ca3-4e5b-445a-935e-cb9abfe5dc3c"
+        ],
+        "description": "Scores semver bump, breaking keywords, and CVE count, then writes risk tier to Postgres"
+      }
+    ],
+    "pinData": null,
+    "versionId": "1741948d-90dd-4413-bc45-83622ebe6152",
+    "activeVersionId": "1741948d-90dd-4413-bc45-83622ebe6152",
+    "versionCounter": 2,
+    "triggerCount": 0,
+    "sourceWorkflowId": null,
+    "tags": [
+      {
+        "updatedAt": "2026-11-26T04:00:15.445Z",
+        "createdAt": "2026-11-26T04:00:15.445Z",
+        "id": "xPDPA8oc8k6z2tyT",
+        "name": "subworkflow"
+      },
+      {
+        "updatedAt": "2026-11-26T04:00:15.452Z",
+        "createdAt": "2026-11-26T04:00:15.452Z",
+        "id": "yLnZLrMPRMlXCUvq",
+        "name": "proj01-docker"
+      },
+      {
+        "updatedAt": "2026-11-26T04:08:44.122Z",
+        "createdAt": "2026-11-26T04:08:44.122Z",
+        "id": "NM5tqQgglbuK4T0F",
+        "name": "security-analysis"
+      }
+    ],
+    "shared": [
+      {
+        "updatedAt": "2026-11-26T03:50:09.529Z",
+        "createdAt": "2026-11-26T03:50:09.529Z",
+        "role": "workflow:owner",
+        "workflowId": "4ZysJtA2yzZ6dmu8",
+        "projectId": "xijPJHRZH6z7wTq3",
+        "project": {
+          "updatedAt": "2026-11-26T02:47:41.107Z",
+          "createdAt": "2026-11-26T02:19:55.645Z",
+          "id": "xijPJHRZH6z7wTq3",
+          "name": "ameer hamza <ameerhamza.ec+10@gmail.com>",
+          "type": "personal",
+          "icon": null,
+          "description": null,
+          "customTelemetryTags": [],
+          "creatorId": "8820c1ff-f529-4ec8-8c96-81b320d0ac54"
+        }
+      }
+    ],
+    "versionMetadata": {
+      "name": "v1.0.0 Production",
+      "description": "Publish Proj 01 Sub-WF 1 Digest Changelog OSV Diff with error handler wired"
+    }
+  }
+]
